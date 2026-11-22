@@ -1,0 +1,10 @@
+{
+  "libraries": [
+    {
+      "name": "a2w",
+      "build": {
+        "zig": "."
+      }
+    }
+  ]
+}

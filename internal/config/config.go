@@ -1,10 +1,11 @@
 package config
 
 import (
+	"log/slog"
 	"os"
-	"path/filepath"
-	"pull/internal/unit"
 	"time"
+
+	"pull/internal/unit"
 
 	"github.com/adrg/xdg"
 	"github.com/knadh/koanf/parsers/json"
@@ -12,19 +13,6 @@ import (
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 	"github.com/spf13/cast"
-)
-
-const (
-	KeyMaxConnsPerServer = "downloads/max-connection-per-server"
-	KeyMaxConnsPerFile   = "downloads/max-connection-per-file"
-	KeyMinChunkSize      = "downloads/min-chunk-size"
-	KeyMaxChunkSize      = "downloads/max-chunk-size"
-	KeyInOrder           = "downloads/ordered-download"
-	KeyIncompleteDir     = "downloads/incomplete-dir"
-	KeyMaxRetries        = "downloads/max-retry"
-	KeyRetryBackoff      = "downloads/max-retry-backoff"
-	KeyStallTimeout      = "downloads/stall-timeout"
-	KeyStatTimeout       = "downloads/state-timeout"
 )
 
 const ProgressInterval = 200 * time.Millisecond
@@ -39,16 +27,9 @@ func (c *config) Load() error {
 	}
 
 	err := c.Koanf.Load(confmap.Provider(map[string]any{
-		KeyMaxConnsPerServer: 16,
-		KeyMaxConnsPerFile:   8,
-		KeyMinChunkSize:      1 * unit.MiB,
-		KeyMaxChunkSize:      16 * unit.MiB,
-		KeyInOrder:           false,
-		KeyIncompleteDir:     filepath.Join(xdg.DataHome, "pull/incomplete"),
-		KeyMaxRetries:        8,
-		KeyRetryBackoff:      500 * time.Millisecond,
-		KeyStatTimeout:       30 * time.Second,
-		KeyStallTimeout:      30 * time.Second,
+		Aria2Dir:                    xdg.UserDirs.Download,
+		Aria2MaxConcurrentDownloads: 16,
+		Aria2MaxConnectionPerServer: 8,
 	}, "/"), nil)
 	if err != nil {
 		return err
@@ -58,13 +39,21 @@ func (c *config) Load() error {
 	if err != nil {
 		return err
 	}
-	c.Koanf.Load(file.Provider(stateFile), json.Parser(), nil)
+
+	err = c.Koanf.Load(file.Provider(stateFile), json.Parser(), nil)
+	if err != nil {
+		slog.Info("failed to load config file", "error", err)
+	}
 
 	configFile, err := xdg.ConfigFile("pull/config.json")
 	if err != nil {
 		return err
 	}
-	c.Koanf.Load(file.Provider(configFile), json.Parser(), nil)
+
+	err = c.Koanf.Load(file.Provider(configFile), json.Parser(), nil)
+	if err != nil {
+		slog.Info("failed to load config file", "error", err)
+	}
 
 	return nil
 }
@@ -80,7 +69,7 @@ func (c *config) Save() error {
 		return err
 	}
 
-	return os.WriteFile(settignsFile, payload, 0o644)
+	return os.WriteFile(settignsFile, payload, 0o600)
 }
 
 func (c *config) DataSize(path string) unit.DataSize {
@@ -93,4 +82,9 @@ func (c *config) DataSize(path string) unit.DataSize {
 	default:
 		return unit.DataSize(cast.ToInt64(v))
 	}
+}
+
+func (c *config) Aria2() map[string]string {
+	v := c.Get("aria2")
+	return cast.ToStringMapString(v)
 }

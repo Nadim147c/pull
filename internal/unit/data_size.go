@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -317,9 +318,9 @@ func (d DataSize) bestUnit(u DataFormatUnit) string {
 		panic("invalid unit kind")
 	}
 
-	for i := len(unitList) - 1; i >= 0; i-- {
-		if d >= unitList[i].value {
-			return unitList[i].name
+	for _, u := range slices.Backward(unitList) {
+		if d >= u.value {
+			return u.name
 		}
 	}
 

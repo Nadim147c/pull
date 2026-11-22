@@ -8,13 +8,18 @@
         just
       ];
       buildInputs = with pkgs; [
+        aria2
+        aria2.buildInputs
+      ];
+      runtimeLibs = with pkgs; [
+        aria2
         glib
         libGL
-        gtk3
+        gtk4
         pango
       ];
       env = {
-        LD_LIBRARY_PATH = lib.makeLibraryPath finalAttrs.buildInputs;
+        LD_LIBRARY_PATH = lib.makeLibraryPath finalAttrs.runtimeLibs;
       };
     });
   };
