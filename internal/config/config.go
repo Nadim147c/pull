@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"pull/internal/unit"
@@ -30,6 +31,8 @@ func (c *config) Load() error {
 		Aria2Dir:                    xdg.UserDirs.Download,
 		Aria2MaxConcurrentDownloads: 16,
 		Aria2MaxConnectionPerServer: 8,
+		Aria2SaveSession:            filepath.Join(xdg.StateHome, "pull", "aria2.session"),
+		Aria2SaveSessionInterval:    30, // Seconds
 	}, "/"), nil)
 	if err != nil {
 		return err

@@ -1,4 +1,7 @@
 dev:
+    go tool mygo dev
+
+dev-systemd:
     #!/usr/bin/env bash
     set -euo pipefail
     if command -v systemd-run >/dev/null 2>&1 && systemctl --user is-active --quiet default.target; then
@@ -7,6 +10,5 @@ dev:
         just dev-raw
     fi
 
-dev-raw:
-    go tool mygo dev
-
+test:
+    which gotestsum 2>/dev/null >/dev/null || go test -v ./... && gotestsum

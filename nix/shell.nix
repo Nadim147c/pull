@@ -4,12 +4,13 @@
       name = "cup";
       nativeBuildInputs = with pkgs; [
         go_1_27
+        zig_0_17
+        gotestsum
         pkg-config
         just
       ];
       buildInputs = with pkgs; [
         aria2
-        aria2.buildInputs
       ];
       runtimeLibs = with pkgs; [
         aria2

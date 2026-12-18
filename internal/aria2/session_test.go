@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"pull/internal/aria2"
+	"pull/internal/unit"
 )
 
 func must[T any](v T, err error) func(*testing.T) T {
@@ -57,16 +58,16 @@ func TestBinding(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 
-	check(t, aria2.Init(""))
+	check(t, aria2.Init())
 
 	events := map[aria2.GID][]aria2.Event{}
-	s := must(aria2.NewSession(aria2.Options{
-		{"dir", dir},
-		{"no-conf", "true"},
-		{"no-proxy", "127.0.0.1"},
-		{"enable-dht", "false"},
-		{"seed-time", "0"},
-		{"listen-port", "46881-46899"},
+	s := must(aria2.NewSession(map[string]string{
+		"dir":         dir,
+		"no-conf":     "true",
+		"no-proxy":    "127.0.0.1",
+		"enable-dht":  "false",
+		"seed-time":   "0",
+		"listen-port": "46881-46899",
 	}, aria2.Config{
 		KeepRunning: true,
 		OnEvent: func(s *aria2.Session, e aria2.Event, g aria2.GID) {
@@ -104,7 +105,7 @@ func TestBinding(t *testing.T) {
 	wait(g, aria2.EventComplete)
 	verify("http.bin")
 	info := must(s.Info(g))(t)
-	if info.Status != aria2.StatusComplete || info.CompletedLength != int64(len(data)) || info.Dir != dir {
+	if info.Status != aria2.StatusComplete || info.CompletedLength != unit.DataSize(len(data)) || info.Dir != dir {
 		t.Fatalf("info: %+v", info)
 	}
 	files := must(s.Files(g))(t)
@@ -196,6 +197,36 @@ func TestBinding(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- s.Run(ctx) }()
+
+	// Verify DownloadSpeed is reported during an active download under 1s polling.
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := make([]byte, 32<<10)
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(chunk)*8))
+		for range 8 {
+			_, _ = w.Write(chunk)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}))
+	defer slowSrv.Close()
+	sg := must(s.AddURI([]string{slowSrv.URL + "/slow.bin"}, aria2.Options{{"out", "slow.bin"}}))(t)
+	var sawNonZeroSpeed bool
+	for range 12 {
+		time.Sleep(150 * time.Millisecond)
+		si := must(s.Info(sg))(t)
+		if si.DownloadSpeed > 0 {
+			sawNonZeroSpeed = true
+		}
+		if si.Status == aria2.StatusComplete {
+			break
+		}
+	}
+	if !sawNonZeroSpeed {
+		t.Fatal("expected non-zero DownloadSpeed during active download")
+	}
+
 	for range [3]int{} {
 		start := time.Now()
 		must(s.GlobalStat())(t)

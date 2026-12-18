@@ -1,20 +1,37 @@
 package widget
 
 import (
-	"pull/internal/aria2"
+	"pull/internal/downloader"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func DownloadInfo(gid aria2.GID, info aria2.DownloadInfo) StatelessWidget {
-	row := s.Of(s.Gap(10))
-	return StatelessWidgetFunc(func() {
-		ui.Row().Style(row).Children(func() {
-			ui.Text(gid.String())
-			ui.Text(info.CompletedLength.String()).Style(s.TextColor(s.Hex("#00dd00")))
-			ui.Text(info.TotalLength.String()).Style(s.TextColor(s.Hex("#7777ff")))
-			ui.Text(info.UploadSpeed.String()).Style(s.TextColor(s.Hex("#dddd00")))
-		})
+var (
+	downloadRowStyle       = s.Of(s.Gap(10), s.Align(s.Center))
+	downloadStatusStyle    = s.Of(s.TextColor(s.Palette.TextMuted))
+	downloadCompletedStyle = s.Of(s.TextColor(s.Hex("#00dd00")))
+	downloadTotalStyle     = s.Of(s.TextColor(s.Hex("#7777ff")))
+	downloadSpeedStyle     = s.Of(s.TextColor(s.Hex("#dddd00")))
+)
+
+// DownloadRow renders a reactive download row backed by a ForStore item store.
+func DownloadRow(entry *ui.Store[downloader.Entry]) {
+	gid := entry.Peek().GID.String()
+	status := entry.Select(func(e *downloader.Entry) string { return e.Status.String() })
+	completed := entry.Select(func(e *downloader.Entry) string { return e.CompletedLength.String() })
+	total := entry.Select(func(e *downloader.Entry) string { return e.TotalLength.String() })
+	speed := entry.Select(func(e *downloader.Entry) string { return e.DownloadSpeed.String() })
+
+	renderDownloadRow(gid, status, completed, total, speed)
+}
+
+func renderDownloadRow[S ui.StringValue](gid string, status, completed, total, speed S) {
+	ui.Row().Style(downloadRowStyle).Children(func() {
+		ui.Text(gid)
+		ui.Text(status).Style(downloadStatusStyle)
+		ui.Text(completed).Style(downloadCompletedStyle)
+		ui.Text(total).Style(downloadTotalStyle)
+		ui.Text(speed).Style(downloadSpeedStyle)
 	})
 }
