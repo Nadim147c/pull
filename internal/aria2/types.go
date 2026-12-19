@@ -137,6 +137,7 @@ type DownloadInfo struct {
 	BelongsTo       GID
 	Dir             string
 	NumFiles        int
+	DisplayName     string
 }
 
 // URI is one source of a file.

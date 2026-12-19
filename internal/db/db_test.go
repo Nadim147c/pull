@@ -19,6 +19,9 @@ func TestOpenMemoryAndMigrateIdempotent(t *testing.T) {
 	if !tableExists(t, ctx, d, "downloads") {
 		t.Fatal("expected downloads table to exist after Open")
 	}
+	if !columnExists(t, ctx, d, "downloads", "display_name") {
+		t.Fatal("expected display_name column to exist after Open")
+	}
 	if !tableExists(t, ctx, d, "goose_db_version") {
 		t.Fatal("expected goose_db_version table to exist after Open")
 	}
@@ -28,18 +31,27 @@ func TestOpenMemoryAndMigrateIdempotent(t *testing.T) {
 		t.Fatalf("second Migrate: %v", err)
 	}
 
-	// Rollback should remove downloads table, and Migrate should recreate it.
+	// Rollback should remove display_name column, and Migrate should restore it.
 	if err := d.Rollback(ctx); err != nil {
-		t.Fatalf("Rollback: %v", err)
+		t.Fatalf("Rollback display_name: %v", err)
+	}
+	if columnExists(t, ctx, d, "downloads", "display_name") {
+		t.Fatal("expected display_name column to be dropped after Rollback")
+	}
+	if err := d.Rollback(ctx); err != nil {
+		t.Fatalf("Rollback init: %v", err)
 	}
 	if tableExists(t, ctx, d, "downloads") {
-		t.Fatal("expected downloads table to be dropped after Rollback")
+		t.Fatal("expected downloads table to be dropped after rolling back init")
 	}
 	if err := d.Migrate(ctx); err != nil {
 		t.Fatalf("re-Migrate: %v", err)
 	}
 	if !tableExists(t, ctx, d, "downloads") {
 		t.Fatal("expected downloads table to exist after re-Migrate")
+	}
+	if !columnExists(t, ctx, d, "downloads", "display_name") {
+		t.Fatal("expected display_name column to exist after re-Migrate")
 	}
 }
 
@@ -78,4 +90,34 @@ func tableExists(t *testing.T, ctx context.Context, d *Database, name string) bo
 		t.Fatalf("check table %q: %v", name, err)
 	}
 	return count > 0
+}
+
+func columnExists(t *testing.T, ctx context.Context, d *Database, table, column string) bool {
+	t.Helper()
+	rows, err := d.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		t.Fatalf("PRAGMA table_info(%s): %v", table, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			colType string
+			notNull int
+			dflt    any
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info(%s): %v", table, err)
+		}
+		if name == column {
+			return true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate table_info(%s): %v", table, err)
+	}
+	return false
 }

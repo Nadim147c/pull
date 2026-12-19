@@ -139,6 +139,41 @@ func TestSamePersistentState(t *testing.T) {
 	if samePersistentState(base, progressed) {
 		t.Fatal("expected CompletedLength change to trigger persistence")
 	}
+
+	renamed := base
+	renamed.DisplayName = "archive.zip"
+	if samePersistentState(base, renamed) {
+		t.Fatal("expected DisplayName change to trigger persistence")
+	}
+}
+
+func TestMergeEntryDisplayName(t *testing.T) {
+	t.Parallel()
+
+	// Empty next name preserves existing name.
+	existing := Entry{GID: 1, Seq: 1, DisplayName: "file.zip", Status: aria2.StatusActive}
+	got := mergeEntry(existing, true, 1, 1, aria2.DownloadInfo{Status: aria2.StatusActive, DisplayName: ""})
+	if got.DisplayName != "file.zip" {
+		t.Fatalf("empty next name: got %q, want %q", got.DisplayName, "file.zip")
+	}
+
+	// HTTP download updates display name when Content-Disposition arrives.
+	got = mergeEntry(existing, true, 1, 1, aria2.DownloadInfo{Status: aria2.StatusActive, DisplayName: "from-header.zip"})
+	if got.DisplayName != "from-header.zip" {
+		t.Fatalf("updated HTTP name: got %q, want %q", got.DisplayName, "from-header.zip")
+	}
+
+	// Stopped torrent preserves previously known torrent name instead of falling back to first file.
+	btExisting := Entry{GID: 2, Seq: 2, DisplayName: "my-torrent", Status: aria2.StatusActive}
+	btInfo := aria2.DownloadInfo{
+		Status:      aria2.StatusComplete,
+		InfoHash:    make([]byte, 20),
+		DisplayName: "first-file.txt",
+	}
+	got = mergeEntry(btExisting, true, 2, 2, btInfo)
+	if got.DisplayName != "my-torrent" {
+		t.Fatalf("stopped torrent name: got %q, want %q", got.DisplayName, "my-torrent")
+	}
 }
 
 func TestManagerIntegration(t *testing.T) {
@@ -251,6 +286,9 @@ func TestManagerIntegration(t *testing.T) {
 	if persisted.Status != aria2.StatusComplete {
 		t.Fatalf("persisted status = %v, want complete", persisted.Status)
 	}
+	if persisted.DisplayName != "payload.bin" {
+		t.Fatalf("persisted display name = %q, want %q", persisted.DisplayName, "payload.bin")
+	}
 	if !slices.Equal(persisted.URIs, []string{payloadURL}) {
 		t.Fatalf("persisted URIs = %v, want [%s]", persisted.URIs, payloadURL)
 	}
@@ -321,11 +359,11 @@ func TestManagerIntegration(t *testing.T) {
 	if len(snap) != 3 {
 		t.Fatalf("second manager Snapshot len = %d, want 3 (completed + restarted + paused): %+v", len(snap), snap)
 	}
-	if snap[0].GID != gid || snap[0].Status != aria2.StatusComplete {
-		t.Fatalf("snap[0] = %+v, want completed original GID %v", snap[0], gid)
+	if snap[0].GID != gid || snap[0].Status != aria2.StatusComplete || snap[0].DisplayName != "payload.bin" {
+		t.Fatalf("snap[0] = %+v, want completed original GID %v with display name payload.bin", snap[0], gid)
 	}
-	if snap[1].GID != restarted.GID || snap[1].Status != aria2.StatusComplete {
-		t.Fatalf("snap[1] = %+v, want completed restarted GID %v", snap[1], restarted.GID)
+	if snap[1].GID != restarted.GID || snap[1].Status != aria2.StatusComplete || snap[1].DisplayName != "restarted.bin" {
+		t.Fatalf("snap[1] = %+v, want completed restarted GID %v with display name restarted.bin", snap[1], restarted.GID)
 	}
 	if snap[2].GID != pausedRec.GID || snap[2].Status != aria2.StatusPaused {
 		t.Fatalf("snap[2] = %+v, want paused GID %v", snap[2], pausedRec.GID)

@@ -24,7 +24,7 @@ extern "C" {
 #define A2W_API __attribute__((visibility("default")))
 
 /* Bump whenever a signature or buffer layout changes. */
-#define A2W_ABI_VERSION 1
+#define A2W_ABI_VERSION 2
 
 #define A2W_ERR_EXCEPTION (-1000)
 #define A2W_ERR_NOT_FOUND (-1001)
@@ -93,7 +93,7 @@ A2W_API int32_t a2w_get_global_stat(a2w_session* s, uint8_t** out,
 /* out: i32 status, i64 total, i64 completed, i64 uploaded, str bitfield,
 -      i32 dlSpeed, i32 ulSpeed, str infoHash, i64 pieceLength, i32 numPieces,
 -      i32 connections, i32 errorCode, u32 n, n * u64 followedBy,
--      u64 following, u64 belongsTo, str dir, i32 numFiles */
+-      u64 following, u64 belongsTo, str dir, i32 numFiles, str displayName */
 A2W_API int32_t a2w_get_info(a2w_session* s, uint64_t gid, uint8_t** out,
                              size_t* out_len);
 /* file: i32 index, str path, i64 length, i64 completed, i32 selected,

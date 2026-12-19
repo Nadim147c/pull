@@ -34,6 +34,7 @@ func TestDownloadStoreCRUD(t *testing.T) {
 	createdAt := time.Date(2026, 12, 19, 10, 0, 0, 123456789, time.UTC)
 	rec := Download{
 		GID:             aria2.GID(0x0011223344556677),
+		DisplayName:     "a.zip",
 		URIs:            []string{"https://example.com/a.zip", "https://mirror.example.com/a.zip"},
 		Options:         aria2.Options{{"out", "a.zip"}, {"split", "4"}},
 		Status:          aria2.StatusActive,
@@ -74,6 +75,7 @@ func TestDownloadStoreCRUD(t *testing.T) {
 
 	// UpdateStateByGID marks completion and sets CompletedAt once.
 	err = store.UpdateStateByGID(ctx, rec.GID, DownloadState{
+		DisplayName:     "renamed-a.zip",
 		Status:          aria2.StatusComplete,
 		TotalLength:     10 * unit.MiB,
 		CompletedLength: 10 * unit.MiB,
@@ -87,6 +89,9 @@ func TestDownloadStoreCRUD(t *testing.T) {
 	completed, err := store.GetByID(ctx, rec.ID)
 	if err != nil {
 		t.Fatalf("GetByID after complete: %v", err)
+	}
+	if completed.DisplayName != "renamed-a.zip" {
+		t.Fatalf("display name = %q, want %q", completed.DisplayName, "renamed-a.zip")
 	}
 	if completed.Status != aria2.StatusComplete {
 		t.Fatalf("status = %v, want complete", completed.Status)
@@ -257,6 +262,7 @@ func assertDownloadEqual(t *testing.T, got, want Download) {
 	t.Helper()
 	if got.ID != want.ID ||
 		got.GID != want.GID ||
+		got.DisplayName != want.DisplayName ||
 		!slices.Equal(got.URIs, want.URIs) ||
 		!slices.Equal(got.Options, want.Options) ||
 		got.Status != want.Status ||

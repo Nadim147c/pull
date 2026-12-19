@@ -105,8 +105,29 @@ func TestBinding(t *testing.T) {
 	wait(g, aria2.EventComplete)
 	verify("http.bin")
 	info := must(s.Info(g))(t)
-	if info.Status != aria2.StatusComplete || info.CompletedLength != unit.DataSize(len(data)) || info.Dir != dir {
+	if info.Status != aria2.StatusComplete || info.CompletedLength != unit.DataSize(len(data)) || info.Dir != dir || info.DisplayName != "http.bin" {
 		t.Fatalf("info: %+v", info)
+	}
+
+	// HTTP with Content-Disposition header and no explicit out option
+	hdrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="from-header.bin"`)
+		http.ServeContent(w, r, "ignored.bin", time.Time{}, bytes.NewReader(data))
+	}))
+	defer hdrSrv.Close()
+	hg := must(s.AddURI([]string{hdrSrv.URL + "/download?id=1"}, nil))(t)
+	wait(hg, aria2.EventComplete)
+	verify("from-header.bin")
+	if hInfo := must(s.Info(hg))(t); hInfo.DisplayName != "from-header.bin" {
+		t.Fatalf("header display name = %q, want %q", hInfo.DisplayName, "from-header.bin")
+	}
+
+	// HTTP with URL basename only (no out option, no Content-Disposition)
+	ug := must(s.AddURI([]string{srv.URL + "/url-base.bin"}, nil))(t)
+	wait(ug, aria2.EventComplete)
+	verify("url-base.bin")
+	if uInfo := must(s.Info(ug))(t); uInfo.DisplayName != "url-base.bin" {
+		t.Fatalf("url display name = %q, want %q", uInfo.DisplayName, "url-base.bin")
 	}
 	files := must(s.Files(g))(t)
 	if len(files) != 1 || files[0].Index != 1 || len(files[0].URIs) == 0 {
@@ -177,6 +198,9 @@ func TestBinding(t *testing.T) {
 	}
 	if n := len(must(s.Info(g))(t).InfoHash); n != 20 {
 		t.Fatal("infohash length", n)
+	}
+	if btInfo := must(s.Info(g))(t); btInfo.DisplayName != "bt.bin" {
+		t.Fatalf("torrent display name = %q, want %q", btInfo.DisplayName, "bt.bin")
 	}
 	check(t, s.Unpause(g))
 	wait(g, aria2.EventComplete)

@@ -35,6 +35,7 @@ var ErrEmptyURI = errors.New("downloader: empty URI")
 type Entry struct {
 	GID             aria2.GID
 	Seq             uint64
+	DisplayName     string
 	Status          aria2.Status
 	TotalLength     unit.DataSize
 	CompletedLength unit.DataSize
@@ -51,6 +52,7 @@ func EntryFromInfo(gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
 	return Entry{
 		GID:             gid,
 		Seq:             seq,
+		DisplayName:     info.DisplayName,
 		Status:          info.Status,
 		TotalLength:     info.TotalLength,
 		CompletedLength: info.CompletedLength,
@@ -325,7 +327,7 @@ func (m *Manager) pollOnce() {
 		if !exists {
 			continue
 		}
-		next := EntryFromInfo(u.gid, existing.Seq, u.info)
+		next := mergeEntry(existing, true, u.gid, existing.Seq, u.info)
 		if next != existing {
 			m.entries[u.gid] = next
 			changed = true
@@ -356,7 +358,7 @@ func (m *Manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
 		m.nextSeq++
 		seq = m.nextSeq
 	}
-	next := EntryFromInfo(gid, seq, info)
+	next := mergeEntry(existing, exists, gid, seq, info)
 	if exists && next == existing {
 		m.mu.Unlock()
 		return
@@ -444,6 +446,9 @@ func (m *Manager) restartRecord(ctx context.Context, rec model.Download) model.D
 	oldGID := rec.GID
 	rec.GID = newGID
 	if info, infoErr := m.session.Info(newGID); infoErr == nil {
+		if info.DisplayName != "" {
+			rec.DisplayName = info.DisplayName
+		}
 		rec.Status = info.Status
 		rec.TotalLength = info.TotalLength
 		rec.CompletedLength = info.CompletedLength
@@ -474,6 +479,7 @@ func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, i
 	rec := model.Download{
 		ID:              0,
 		GID:             gid,
+		DisplayName:     "",
 		URIs:            slices.Clone(uris),
 		Options:         slices.Clone(opts),
 		Status:          aria2.StatusWaiting,
@@ -491,6 +497,7 @@ func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, i
 	latest, exists := m.entries[gid]
 	m.mu.Unlock()
 	if exists {
+		rec.DisplayName = latest.DisplayName
 		rec.Status = latest.Status
 		rec.TotalLength = latest.TotalLength
 		rec.CompletedLength = latest.CompletedLength
@@ -498,6 +505,7 @@ func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, i
 		rec.Dir = latest.Dir
 		rec.NumFiles = latest.NumFiles
 	} else if hasInfo {
+		rec.DisplayName = info.DisplayName
 		rec.Status = info.Status
 		rec.TotalLength = info.TotalLength
 		rec.CompletedLength = info.CompletedLength
@@ -553,8 +561,22 @@ func (m *Manager) persistContext() context.Context {
 	return context.Background()
 }
 
+func mergeEntry(existing Entry, exists bool, gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
+	next := EntryFromInfo(gid, seq, info)
+	if exists && existing.DisplayName != "" {
+		// Preserve the last known name if aria2 returns an empty name, or if a
+		// torrent stops and BtMetaInfo().name is no longer available.
+		stopped := info.Status == aria2.StatusComplete || info.Status == aria2.StatusError || info.Status == aria2.StatusRemoved
+		if next.DisplayName == "" || (len(info.InfoHash) > 0 && stopped) {
+			next.DisplayName = existing.DisplayName
+		}
+	}
+	return next
+}
+
 func samePersistentState(a, b Entry) bool {
-	return a.Status == b.Status &&
+	return a.DisplayName == b.DisplayName &&
+		a.Status == b.Status &&
 		a.TotalLength == b.TotalLength &&
 		a.CompletedLength == b.CompletedLength &&
 		a.ErrorCode == b.ErrorCode &&
@@ -564,6 +586,7 @@ func samePersistentState(a, b Entry) bool {
 
 func stateFromEntry(e Entry) model.DownloadState {
 	return model.DownloadState{
+		DisplayName:     e.DisplayName,
 		Status:          e.Status,
 		TotalLength:     e.TotalLength,
 		CompletedLength: e.CompletedLength,
@@ -577,6 +600,7 @@ func entryFromRecord(rec model.Download, seq uint64) Entry {
 	return Entry{
 		GID:             rec.GID,
 		Seq:             seq,
+		DisplayName:     rec.DisplayName,
 		Status:          rec.Status,
 		TotalLength:     rec.TotalLength,
 		CompletedLength: rec.CompletedLength,

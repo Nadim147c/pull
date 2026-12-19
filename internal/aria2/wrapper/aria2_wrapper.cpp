@@ -158,6 +158,22 @@ int onEvent(aria2::Session*, aria2::DownloadEvent event, aria2::A2Gid gid,
 using Handle = std::unique_ptr<aria2::DownloadHandle,
                                void (*)(aria2::DownloadHandle*)>;
 
+std::string baseName(const std::string& path)
+{
+  std::string::size_type end = path.find_last_not_of("/\\");
+  if (end == std::string::npos) {
+    return "";
+  }
+  std::string::size_type sep = path.find_last_of("/\\", end);
+  std::string name = sep == std::string::npos
+                         ? path.substr(0, end + 1)
+                         : path.substr(sep + 1, end - sep);
+  if (name == "." || name == "..") {
+    return "";
+  }
+  return name;
+}
+
 template <typename F>
 int32_t withHandle(a2w_session* s, uint64_t gid, F f)
 {
@@ -458,15 +474,27 @@ int32_t a2w_get_info(a2w_session* s, uint64_t gid, uint8_t** out,
                      size_t* out_len)
 {
   return withHandle(s, gid, [&](aria2::DownloadHandle& h) {
+    const int32_t status = h.getStatus();
+    const std::string& infoHash = h.getInfoHash();
+    const int32_t numFiles = h.getNumFiles();
+    std::string displayName;
+    if (!infoHash.empty() && status != aria2::DOWNLOAD_COMPLETE &&
+        status != aria2::DOWNLOAD_ERROR && status != aria2::DOWNLOAD_REMOVED) {
+      displayName = h.getBtMetaInfo().name;
+    }
+    if (displayName.empty() && numFiles > 0) {
+      displayName = baseName(h.getFile(1).path);
+    }
+
     Writer w;
-    w.i32(h.getStatus());
+    w.i32(status);
     w.i64(h.getTotalLength());
     w.i64(h.getCompletedLength());
     w.i64(h.getUploadLength());
     w.str(h.getBitfield());
     w.i32(h.getDownloadSpeed());
     w.i32(h.getUploadSpeed());
-    w.str(h.getInfoHash());
+    w.str(infoHash);
     w.i64(static_cast<int64_t>(h.getPieceLength()));
     w.i32(h.getNumPieces());
     w.i32(h.getConnections());
@@ -475,7 +503,8 @@ int32_t a2w_get_info(a2w_session* s, uint64_t gid, uint8_t** out,
     w.u64(h.getFollowing());
     w.u64(h.getBelongsTo());
     w.str(h.getDir());
-    w.i32(h.getNumFiles());
+    w.i32(numFiles);
+    w.str(displayName);
     return w.finish(out, out_len);
   });
 }

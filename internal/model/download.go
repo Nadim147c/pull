@@ -17,6 +17,7 @@ import (
 type Download struct {
 	ID              int64
 	GID             aria2.GID
+	DisplayName     string
 	URIs            []string
 	Options         aria2.Options
 	Status          aria2.Status
@@ -32,6 +33,7 @@ type Download struct {
 
 // DownloadState holds the mutable progress and status fields of a download.
 type DownloadState struct {
+	DisplayName     string
 	Status          aria2.Status
 	TotalLength     unit.DataSize
 	CompletedLength unit.DataSize
@@ -75,11 +77,12 @@ func (s *DownloadStore) Create(ctx context.Context, d *Download) error {
 
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO downloads (
-			gid, uris, options, status, total_length, completed_length,
+			gid, display_name, uris, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		d.GID.String(),
+		d.DisplayName,
 		urisJSON,
 		optsJSON,
 		d.Status.String(),
@@ -108,7 +111,7 @@ func (s *DownloadStore) Create(ctx context.Context, d *Download) error {
 func (s *DownloadStore) GetByID(ctx context.Context, id int64) (Download, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
-			id, gid, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		WHERE id = ?
@@ -120,7 +123,7 @@ func (s *DownloadStore) GetByID(ctx context.Context, id int64) (Download, error)
 func (s *DownloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
-			id, gid, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		WHERE gid = ?
@@ -132,7 +135,7 @@ func (s *DownloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, 
 func (s *DownloadStore) List(ctx context.Context) ([]Download, error) {
 	return s.queryDownloads(ctx, `
 		SELECT
-			id, gid, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		ORDER BY id ASC
@@ -143,7 +146,7 @@ func (s *DownloadStore) List(ctx context.Context) ([]Download, error) {
 func (s *DownloadStore) ListUnfinished(ctx context.Context) ([]Download, error) {
 	return s.queryDownloads(ctx, `
 		SELECT
-			id, gid, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		WHERE status IN (?, ?)
@@ -175,6 +178,7 @@ func (s *DownloadStore) Update(ctx context.Context, d *Download) error {
 		UPDATE downloads
 		SET
 			gid = ?,
+			display_name = ?,
 			uris = ?,
 			options = ?,
 			status = ?,
@@ -188,6 +192,7 @@ func (s *DownloadStore) Update(ctx context.Context, d *Download) error {
 		WHERE id = ?
 	`,
 		d.GID.String(),
+		d.DisplayName,
 		urisJSON,
 		optsJSON,
 		d.Status.String(),
@@ -217,6 +222,7 @@ func (s *DownloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, sta
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE downloads
 		SET
+			display_name = ?,
 			status = ?,
 			total_length = ?,
 			completed_length = ?,
@@ -227,6 +233,7 @@ func (s *DownloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, sta
 			completed_at = COALESCE(completed_at, ?)
 		WHERE gid = ?
 	`,
+		state.DisplayName,
 		state.Status.String(),
 		int64(state.TotalLength),
 		int64(state.CompletedLength),
@@ -321,6 +328,7 @@ func scanDownload(scanner rowScanner) (Download, error) {
 	err := scanner.Scan(
 		&d.ID,
 		&gidStr,
+		&d.DisplayName,
 		&urisJSON,
 		&optsJSON,
 		&statusStr,

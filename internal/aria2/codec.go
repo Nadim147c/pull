@@ -134,6 +134,7 @@ func (d *decoder) info() DownloadInfo {
 		BelongsTo:       GID(d.u64()),
 		Dir:             d.str(),
 		NumFiles:        d.i32(),
+		DisplayName:     d.str(),
 	}
 }
 

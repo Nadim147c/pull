@@ -13,7 +13,7 @@ var manifest []byte
 
 var a2w = ffi.New("a2w", manifest)
 
-const abiVersion = 1
+const abiVersion = 2
 
 var api struct {
 	AbiVersion         func() int32                                                                  `ffi:"a2w_abi_version"`
