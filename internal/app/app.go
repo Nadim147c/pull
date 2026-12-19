@@ -14,16 +14,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// DownloadService provides download operations and change notifications for the UI.
-type DownloadService interface {
-	AddURI(uris []string, opts aria2.Options) (aria2.GID, error)
-	Snapshot() []downloader.Entry
-	SetOnChange(fn func([]downloader.Entry))
-}
-
 // App coordinates UI state and user actions with the download service.
 type App struct {
-	service   DownloadService
+	service   *downloader.Manager
 	url       *ui.Signal[string]
 	errorMsg  *ui.Signal[string]
 	downloads *ui.Store[[]downloader.Entry]
@@ -35,7 +28,7 @@ type App struct {
 }
 
 // New creates an App bound to service.
-func New(service DownloadService) *App {
+func New(service *downloader.Manager) *App {
 	a := &App{
 		service:   service,
 		url:       ui.NewSignal(""),
