@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"pull/internal/aria2"
+	"pull/internal/db"
+	"pull/internal/model"
 	"pull/internal/unit"
 )
 
@@ -93,6 +97,50 @@ func TestManagerUpsertOrderAndDiff(t *testing.T) {
 	}
 }
 
+func TestEnsureContinueOption(t *testing.T) {
+	t.Parallel()
+
+	added := ensureContinueOption(aria2.Options{{"out", "file.bin"}})
+	want := aria2.Options{{"out", "file.bin"}, {"continue", "true"}}
+	if !slices.Equal(added, want) {
+		t.Fatalf("added = %v, want %v", added, want)
+	}
+
+	explicit := aria2.Options{{"out", "file.bin"}, {"continue", "false"}}
+	kept := ensureContinueOption(explicit)
+	if !slices.Equal(kept, explicit) {
+		t.Fatalf("kept = %v, want %v", kept, explicit)
+	}
+}
+
+func TestSamePersistentState(t *testing.T) {
+	t.Parallel()
+
+	base := Entry{
+		GID:             1,
+		Status:          aria2.StatusActive,
+		TotalLength:     100,
+		CompletedLength: 50,
+		DownloadSpeed:   10,
+		UploadSpeed:     0,
+		Connections:     2,
+		Dir:             "/tmp",
+		NumFiles:        1,
+	}
+	speedOnly := base
+	speedOnly.DownloadSpeed = 99
+	speedOnly.Connections = 4
+	if !samePersistentState(base, speedOnly) {
+		t.Fatal("expected speed/connection changes to not trigger persistence")
+	}
+
+	progressed := base
+	progressed.CompletedLength = 60
+	if samePersistentState(base, progressed) {
+		t.Fatal("expected CompletedLength change to trigger persistence")
+	}
+}
+
 func TestManagerIntegration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		chunk := make([]byte, 32<<10)
@@ -109,6 +157,19 @@ func TestManagerIntegration(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	ctx := context.Background()
+	dir := t.TempDir()
+	database, err := db.Open(ctx, filepath.Join(dir, "pull.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer func() {
+		if closeErr := database.Close(); closeErr != nil {
+			t.Errorf("database.Close: %v", closeErr)
+		}
+	}()
+	store := model.NewDownloadStore(database.DB)
+
 	var (
 		mu          sync.Mutex
 		sawSpeed    unit.DataSpeed
@@ -116,15 +177,17 @@ func TestManagerIntegration(t *testing.T) {
 		doneCh      = make(chan struct{}, 1)
 	)
 
-	dir := t.TempDir()
-	mgr, err := New(context.Background(), Config{
-		Aria2Options: map[string]string{
-			"dir":        dir,
-			"no-conf":    "true",
-			"no-proxy":   "127.0.0.1",
-			"enable-dht": "false",
-		},
+	aria2Opts := map[string]string{
+		"dir":        dir,
+		"no-conf":    "true",
+		"no-proxy":   "127.0.0.1",
+		"enable-dht": "false",
+	}
+
+	mgr, err := New(ctx, Config{
+		Aria2Options: aria2Opts,
 		PollInterval: 100 * time.Millisecond,
+		Store:        store,
 		OnChange: func(entries []Entry) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -145,17 +208,13 @@ func TestManagerIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	defer func() {
-		if closeErr := mgr.Close(); closeErr != nil {
-			t.Errorf("Close: %v", closeErr)
-		}
-	}()
 
 	if _, addErr := mgr.AddURI([]string{"   "}, nil); !errors.Is(addErr, ErrEmptyURI) {
 		t.Fatalf("empty URI error = %v, want ErrEmptyURI", addErr)
 	}
 
-	gid, err := mgr.AddURI([]string{srv.URL + "/payload.bin"}, aria2.Options{{"out", "payload.bin"}})
+	payloadURL := srv.URL + "/payload.bin"
+	gid, err := mgr.AddURI([]string{payloadURL}, aria2.Options{{"out", "payload.bin"}})
 	if err != nil {
 		t.Fatalf("AddURI: %v", err)
 	}
@@ -169,6 +228,10 @@ func TestManagerIntegration(t *testing.T) {
 		t.Fatal("timed out waiting for download completion")
 	}
 
+	if closeErr := mgr.Close(); closeErr != nil {
+		t.Fatalf("Close first manager: %v", closeErr)
+	}
+
 	mu.Lock()
 	gotSpeed := sawSpeed
 	gotComplete := sawComplete
@@ -179,5 +242,92 @@ func TestManagerIntegration(t *testing.T) {
 	}
 	if gotSpeed == 0 {
 		t.Fatal("expected non-zero DownloadSpeed during active download")
+	}
+
+	persisted, err := store.GetByGID(ctx, gid)
+	if err != nil {
+		t.Fatalf("GetByGID persisted download: %v", err)
+	}
+	if persisted.Status != aria2.StatusComplete {
+		t.Fatalf("persisted status = %v, want complete", persisted.Status)
+	}
+	if !slices.Equal(persisted.URIs, []string{payloadURL}) {
+		t.Fatalf("persisted URIs = %v, want [%s]", persisted.URIs, payloadURL)
+	}
+
+	// Seed an unfinished download, a paused download, and a removed download.
+	unfinishedRec := model.Download{
+		GID:     0xdeadbeef00000001,
+		URIs:    []string{srv.URL + "/restarted.bin"},
+		Options: aria2.Options{{"out", "restarted.bin"}},
+		Status:  aria2.StatusActive,
+	}
+	pausedRec := model.Download{
+		GID:    0xdeadbeef00000002,
+		URIs:   []string{srv.URL + "/paused.bin"},
+		Status: aria2.StatusPaused,
+	}
+	removedRec := model.Download{
+		GID:    0xdeadbeef00000003,
+		URIs:   []string{srv.URL + "/removed.bin"},
+		Status: aria2.StatusRemoved,
+	}
+	for _, rec := range []*model.Download{&unfinishedRec, &pausedRec, &removedRec} {
+		if err := store.Create(ctx, rec); err != nil {
+			t.Fatalf("store.Create(%s): %v", rec.Status, err)
+		}
+	}
+
+	restartedDone := make(chan struct{}, 1)
+	mgr2, err := New(ctx, Config{
+		Aria2Options: aria2Opts,
+		PollInterval: 100 * time.Millisecond,
+		Store:        store,
+		OnChange: func(entries []Entry) {
+			for _, e := range entries {
+				if e.GID != gid && e.GID != pausedRec.GID && e.Status == aria2.StatusComplete {
+					select {
+					case restartedDone <- struct{}{}:
+					default:
+					}
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("New second manager: %v", err)
+	}
+	defer func() {
+		if closeErr := mgr2.Close(); closeErr != nil {
+			t.Errorf("Close second manager: %v", closeErr)
+		}
+	}()
+
+	select {
+	case <-restartedDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for restarted download completion")
+	}
+
+	restarted, err := store.GetByID(ctx, unfinishedRec.ID)
+	if err != nil {
+		t.Fatalf("GetByID restarted download: %v", err)
+	}
+	if restarted.Status != aria2.StatusComplete {
+		t.Fatalf("restarted status = %v, want complete", restarted.Status)
+	}
+
+	snap := mgr2.Snapshot()
+	if len(snap) != 3 {
+		t.Fatalf("second manager Snapshot len = %d, want 3 (completed + restarted + paused): %+v", len(snap), snap)
+	}
+	if snap[0].GID != gid || snap[0].Status != aria2.StatusComplete {
+		t.Fatalf("snap[0] = %+v, want completed original GID %v", snap[0], gid)
+	}
+	if snap[1].GID != restarted.GID || snap[1].Status != aria2.StatusComplete {
+		t.Fatalf("snap[1] = %+v, want completed restarted GID %v", snap[1], restarted.GID)
+	}
+	if snap[2].GID != pausedRec.GID || snap[2].Status != aria2.StatusPaused {
+		t.Fatalf("snap[2] = %+v, want paused GID %v", snap[2], pausedRec.GID)
 	}
 }

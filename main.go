@@ -10,7 +10,9 @@ import (
 	"pull/internal/app"
 	"pull/internal/aria2"
 	"pull/internal/config"
+	"pull/internal/db"
 	"pull/internal/downloader"
+	"pull/internal/model"
 
 	"github.com/adrg/xdg"
 	"github.com/egoist/mygo"
@@ -21,6 +23,16 @@ func run() error {
 	if err := config.Config.Load(); err != nil {
 		return err
 	}
+	database, err := db.Open(context.Background(), db.DefaultPath())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := database.Close(); closeErr != nil {
+			slog.Error("failed to close database", "error", closeErr)
+		}
+	}()
+
 	aria2Cfg := config.Config.Aria2()
 	maps.Copy(aria2Cfg, map[string]string{
 		config.Aria2SaveSession:         filepath.Join(xdg.StateHome, "pull", "aria2.session"),
@@ -29,6 +41,7 @@ func run() error {
 	mgr, err := downloader.New(context.Background(), downloader.Config{
 		Aria2Options: aria2Cfg,
 		PollInterval: config.ProgressInterval,
+		Store:        model.NewDownloadStore(database.DB),
 		OnChange:     nil,
 	})
 	if err != nil {

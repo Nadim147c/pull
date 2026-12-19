@@ -6,6 +6,7 @@
         go_1_27
         zig_0_17
         gotestsum
+        goose
         pkg-config
         just
       ];

@@ -4,6 +4,7 @@ package downloader
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"slices"
@@ -14,8 +15,18 @@ import (
 	"pull/internal/aria2"
 	"pull/internal/config"
 	"pull/internal/mathops"
+	"pull/internal/model"
 	"pull/internal/unit"
 )
+
+// HistoryStore persists download history records and loads them on startup.
+type HistoryStore interface {
+	Create(ctx context.Context, d *model.Download) error
+	List(ctx context.Context) ([]model.Download, error)
+	Update(ctx context.Context, d *model.Download) error
+	UpdateStateByGID(ctx context.Context, gid aria2.GID, state model.DownloadState) error
+	UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error
+}
 
 // ErrEmptyURI is returned when AddURI is called without a non-empty URI.
 var ErrEmptyURI = errors.New("downloader: empty URI")
@@ -61,15 +72,20 @@ func (e Entry) NeedsPoll() bool {
 type Config struct {
 	Aria2Options map[string]string
 	PollInterval time.Duration
+	Store        HistoryStore
 	OnChange     func([]Entry)
 }
 
 // Manager coordinates an aria2 session, download state tracking, and polling.
 type Manager struct {
 	session      *aria2.Session
+	store        HistoryStore
 	pollInterval time.Duration
+	ctx          context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
+
+	persistMu sync.Mutex
 
 	mu        sync.Mutex
 	nextSeq   uint64
@@ -79,7 +95,7 @@ type Manager struct {
 	closeErr  error
 }
 
-// New initializes aria2, opens a session, and starts background processing.
+// New initializes aria2, opens a session, restores history, and starts background processing.
 func New(parent context.Context, cfg Config) (*Manager, error) {
 	if err := aria2.Init(); err != nil {
 		return nil, err
@@ -93,9 +109,12 @@ func New(parent context.Context, cfg Config) (*Manager, error) {
 	ctx, cancel := context.WithCancel(parent)
 	m := &Manager{
 		session:      nil,
+		store:        cfg.Store,
 		pollInterval: interval,
+		ctx:          ctx,
 		cancel:       cancel,
 		wg:           sync.WaitGroup{},
+		persistMu:    sync.Mutex{},
 		mu:           sync.Mutex{},
 		nextSeq:      0,
 		entries:      make(map[aria2.GID]Entry),
@@ -118,6 +137,14 @@ func New(parent context.Context, cfg Config) (*Manager, error) {
 		return nil, err
 	}
 	m.session = session
+
+	if err := m.restoreHistory(ctx); err != nil {
+		cancel()
+		if _, closeErr := session.Close(); closeErr != nil && !errors.Is(closeErr, aria2.ErrClosed) {
+			slog.Warn("failed to close aria2 session after restore error", "error", closeErr)
+		}
+		return nil, err
+	}
 
 	m.wg.Go(func() {
 		if err := session.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -158,9 +185,11 @@ func (m *Manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
 		return 0, err
 	}
 
-	if info, err := m.session.Info(gid); err == nil {
+	info, infoErr := m.session.Info(gid)
+	if infoErr == nil {
 		m.upsert(gid, info)
 	}
+	m.persistNew(gid, cleaned, opts, info, infoErr == nil)
 	return gid, nil
 }
 
@@ -192,6 +221,7 @@ func (m *Manager) Remove(gid aria2.GID, force bool) error {
 		return err
 	}
 	m.remove(gid)
+	m.persistStatus(gid, aria2.StatusRemoved)
 	return nil
 }
 
@@ -283,9 +313,10 @@ func (m *Manager) pollOnce() {
 	}
 
 	var (
-		snapshot []Entry
-		onChange func([]Entry)
-		changed  bool
+		snapshot  []Entry
+		onChange  func([]Entry)
+		changed   bool
+		persisted []Entry
 	)
 
 	m.mu.Lock()
@@ -298,6 +329,9 @@ func (m *Manager) pollOnce() {
 		if next != existing {
 			m.entries[u.gid] = next
 			changed = true
+			if !samePersistentState(existing, next) {
+				persisted = append(persisted, next)
+			}
 		}
 	}
 	if changed {
@@ -306,6 +340,9 @@ func (m *Manager) pollOnce() {
 	}
 	m.mu.Unlock()
 
+	for _, entry := range persisted {
+		m.persistState(entry.GID)
+	}
 	if changed && onChange != nil {
 		onChange(snapshot)
 	}
@@ -324,11 +361,15 @@ func (m *Manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
 		m.mu.Unlock()
 		return
 	}
+	persistentChanged := exists && !samePersistentState(existing, next)
 	m.entries[gid] = next
 	snapshot := m.snapshotLocked()
 	onChange := m.onChange
 	m.mu.Unlock()
 
+	if persistentChanged {
+		m.persistState(gid)
+	}
 	if onChange != nil {
 		onChange(snapshot)
 	}
@@ -348,6 +389,215 @@ func (m *Manager) remove(gid aria2.GID) {
 	if onChange != nil {
 		onChange(snapshot)
 	}
+}
+
+func (m *Manager) restoreHistory(ctx context.Context) error {
+	if m.store == nil {
+		return nil
+	}
+
+	records, err := m.store.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	for i := range records {
+		rec := records[i]
+		if rec.Status == aria2.StatusRemoved {
+			continue
+		}
+
+		if rec.Status == aria2.StatusActive || rec.Status == aria2.StatusWaiting {
+			rec = m.restartRecord(ctx, rec)
+		}
+
+		m.mu.Lock()
+		m.nextSeq++
+		m.entries[rec.GID] = entryFromRecord(rec, m.nextSeq)
+		m.mu.Unlock()
+	}
+	return nil
+}
+
+func (m *Manager) restartRecord(ctx context.Context, rec model.Download) model.Download {
+	if len(rec.URIs) == 0 {
+		slog.Warn("unfinished download has no URIs; marking as error", "id", rec.ID, "gid", rec.GID)
+		rec.Status = aria2.StatusError
+		rec.UpdatedAt = time.Now().UTC()
+		if err := m.store.Update(ctx, &rec); err != nil {
+			slog.Warn("failed to mark empty-URI download as error", "id", rec.ID, "error", err)
+		}
+		return rec
+	}
+
+	newGID, err := m.session.AddURI(rec.URIs, ensureContinueOption(rec.Options))
+	if err != nil {
+		slog.Error("failed to restart unfinished download", "id", rec.ID, "gid", rec.GID, "error", err)
+		rec.Status = aria2.StatusError
+		rec.UpdatedAt = time.Now().UTC()
+		if updateErr := m.store.Update(ctx, &rec); updateErr != nil {
+			slog.Warn("failed to update failed restart record", "id", rec.ID, "error", updateErr)
+		}
+		return rec
+	}
+
+	oldGID := rec.GID
+	rec.GID = newGID
+	if info, infoErr := m.session.Info(newGID); infoErr == nil {
+		rec.Status = info.Status
+		rec.TotalLength = info.TotalLength
+		rec.CompletedLength = info.CompletedLength
+		rec.ErrorCode = info.ErrorCode
+		rec.Dir = info.Dir
+		rec.NumFiles = info.NumFiles
+	} else {
+		rec.Status = aria2.StatusWaiting
+	}
+	rec.UpdatedAt = time.Now().UTC()
+
+	if err := m.store.Update(ctx, &rec); err != nil {
+		slog.Warn("failed to persist restarted download record", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "error", err)
+	} else {
+		slog.Info("restarted unfinished download", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "status", rec.Status)
+	}
+	return rec
+}
+
+func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, info aria2.DownloadInfo, hasInfo bool) {
+	if m.store == nil {
+		return
+	}
+
+	m.persistMu.Lock()
+	defer m.persistMu.Unlock()
+
+	rec := model.Download{
+		ID:              0,
+		GID:             gid,
+		URIs:            slices.Clone(uris),
+		Options:         slices.Clone(opts),
+		Status:          aria2.StatusWaiting,
+		TotalLength:     0,
+		CompletedLength: 0,
+		ErrorCode:       0,
+		Dir:             "",
+		NumFiles:        0,
+		CreatedAt:       time.Time{},
+		UpdatedAt:       time.Time{},
+		CompletedAt:     nil,
+	}
+
+	m.mu.Lock()
+	latest, exists := m.entries[gid]
+	m.mu.Unlock()
+	if exists {
+		rec.Status = latest.Status
+		rec.TotalLength = latest.TotalLength
+		rec.CompletedLength = latest.CompletedLength
+		rec.ErrorCode = latest.ErrorCode
+		rec.Dir = latest.Dir
+		rec.NumFiles = latest.NumFiles
+	} else if hasInfo {
+		rec.Status = info.Status
+		rec.TotalLength = info.TotalLength
+		rec.CompletedLength = info.CompletedLength
+		rec.ErrorCode = info.ErrorCode
+		rec.Dir = info.Dir
+		rec.NumFiles = info.NumFiles
+	}
+
+	if err := m.store.Create(m.persistContext(), &rec); err != nil {
+		slog.Warn("failed to persist new download", "gid", gid, "error", err)
+	}
+}
+
+func (m *Manager) persistState(gid aria2.GID) {
+	if m.store == nil {
+		return
+	}
+
+	m.persistMu.Lock()
+	defer m.persistMu.Unlock()
+
+	m.mu.Lock()
+	entry, exists := m.entries[gid]
+	m.mu.Unlock()
+	if !exists {
+		return
+	}
+
+	err := m.store.UpdateStateByGID(m.persistContext(), gid, stateFromEntry(entry))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn("failed to persist download state", "gid", gid, "error", err)
+	}
+}
+
+func (m *Manager) persistStatus(gid aria2.GID, status aria2.Status) {
+	if m.store == nil {
+		return
+	}
+
+	m.persistMu.Lock()
+	defer m.persistMu.Unlock()
+
+	err := m.store.UpdateStatusByGID(m.persistContext(), gid, status)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Warn("failed to persist download status", "gid", gid, "status", status, "error", err)
+	}
+}
+
+func (m *Manager) persistContext() context.Context {
+	if m.ctx != nil {
+		return context.WithoutCancel(m.ctx)
+	}
+	return context.Background()
+}
+
+func samePersistentState(a, b Entry) bool {
+	return a.Status == b.Status &&
+		a.TotalLength == b.TotalLength &&
+		a.CompletedLength == b.CompletedLength &&
+		a.ErrorCode == b.ErrorCode &&
+		a.Dir == b.Dir &&
+		a.NumFiles == b.NumFiles
+}
+
+func stateFromEntry(e Entry) model.DownloadState {
+	return model.DownloadState{
+		Status:          e.Status,
+		TotalLength:     e.TotalLength,
+		CompletedLength: e.CompletedLength,
+		ErrorCode:       e.ErrorCode,
+		Dir:             e.Dir,
+		NumFiles:        e.NumFiles,
+	}
+}
+
+func entryFromRecord(rec model.Download, seq uint64) Entry {
+	return Entry{
+		GID:             rec.GID,
+		Seq:             seq,
+		Status:          rec.Status,
+		TotalLength:     rec.TotalLength,
+		CompletedLength: rec.CompletedLength,
+		DownloadSpeed:   0,
+		UploadSpeed:     0,
+		Connections:     0,
+		ErrorCode:       rec.ErrorCode,
+		Dir:             rec.Dir,
+		NumFiles:        rec.NumFiles,
+	}
+}
+
+func ensureContinueOption(opts aria2.Options) aria2.Options {
+	for _, kv := range opts {
+		if kv[0] == "continue" {
+			return opts
+		}
+	}
+	out := make(aria2.Options, len(opts), len(opts)+1)
+	copy(out, opts)
+	return append(out, [2]string{"continue", "true"})
 }
 
 func (m *Manager) snapshotLocked() []Entry {
