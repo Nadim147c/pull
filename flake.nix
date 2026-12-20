@@ -1,6 +1,6 @@
 {
   outputs =
-    { self, ... }@args:
+    { ... }@args:
     let
       inputs = (import ./.tack) { overrides = args.tackOverrides or { }; };
     in
