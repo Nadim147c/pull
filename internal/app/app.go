@@ -105,7 +105,9 @@ func (a *App) downloadsView() {
 		ui.Show(func() bool { return !hasDownloads.Get() }, func() {
 			ui.Text("No downloads yet.").Style(emptyStyle)
 		})
-		ui.ForStore(a.downloads, entryGID, widget.DownloadRow)
+		ui.ForStore(a.downloads, entryGID, func(item *ui.Store[downloader.Entry]) {
+			widget.DownloadRow(a.service, item)
+		})
 	})
 }
 

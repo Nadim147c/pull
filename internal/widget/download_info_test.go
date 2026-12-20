@@ -26,7 +26,7 @@ func TestDownloadRowDisplayName(t *testing.T) {
 	})
 
 	tester := ui.NewTester(func() {
-		DownloadRow(entry)
+		DownloadRow(nil, entry)
 	}, 640, 120)
 	defer tester.Close()
 
@@ -42,8 +42,8 @@ func TestDownloadRowDisplayName(t *testing.T) {
 	if !tester.HasText("ubuntu.iso") {
 		t.Fatalf("expected display name ubuntu.iso, got texts: %v", tester.Texts())
 	}
-	if tester.HasText(gid.String()) {
-		t.Fatalf("did not expect raw GID once display name is set, got texts: %v", tester.Texts())
+	if !tester.HasText(gid.String()) {
+		t.Fatalf("expected GID subtitle %q once display name is set, got texts: %v", gid.String(), tester.Texts())
 	}
 
 	entry.Update(func(e *downloader.Entry) {
