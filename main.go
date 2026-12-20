@@ -20,6 +20,8 @@ import (
 )
 
 func run() error {
+	slog.SetLogLoggerLevel(slog.LevelDebug)
+
 	if err := config.Config.Load(); err != nil {
 		return err
 	}
