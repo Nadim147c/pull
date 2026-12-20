@@ -95,7 +95,12 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	status := entry.Select(func(e *downloader.Entry) string { return e.Status.String() })
 	completed := entry.Select(func(e *downloader.Entry) string { return e.CompletedLength.String() })
 	total := entry.Select(func(e *downloader.Entry) string { return e.TotalLength.String() })
-	speed := entry.Select(func(e *downloader.Entry) string { return e.DownloadSpeed.String() })
+	speed := entry.Select(func(e *downloader.Entry) string {
+		if e.Status == aria2.StatusActive {
+			return e.DownloadSpeed.String()
+		}
+		return "0 B/s"
+	})
 
 	ui.Row().Style(downloadRowStyle).ContextMenu(func(m *ui.Menu) {
 		m.Item("Restart").OnClick(func() {
