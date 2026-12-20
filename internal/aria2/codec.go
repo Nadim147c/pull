@@ -156,6 +156,7 @@ func (d *decoder) info() DownloadInfo {
 		Dir:             d.str(),
 		NumFiles:        d.i32(),
 		DisplayName:     d.str(),
+		Files:           nil,
 	}
 }
 

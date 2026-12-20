@@ -4,6 +4,7 @@ package model
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,13 +14,60 @@ import (
 	"pull/internal/unit"
 )
 
+type SqliteSlice[T any] []T
+
+var (
+	_ sql.Scanner   = (*SqliteSlice[int])(nil)
+	_ driver.Valuer = (*SqliteSlice[int])(nil)
+)
+
+func (s *SqliteSlice[T]) Scan(v any) error {
+	if v == nil {
+		*s = nil
+		return nil
+	}
+
+	var payload []byte
+	switch val := v.(type) {
+	case []byte:
+		payload = val
+	case string:
+		payload = []byte(val)
+	default:
+		return fmt.Errorf("failed to scan sqlite slice: unexpected type %T", v)
+	}
+
+	if len(payload) == 0 {
+		*s = nil
+		return nil
+	}
+
+	return json.Unmarshal(payload, s)
+}
+
+func (s SqliteSlice[T]) Value() (driver.Value, error) {
+	if s == nil {
+		return "[]", nil
+	}
+	p, err := json.Marshal(s)
+	if err != nil {
+		return "[]", err
+	}
+	return string(p), nil
+}
+
+type stringSlice = SqliteSlice[string]
+
+type Options = SqliteSlice[[2]string]
+
 // Download represents a persisted download history record.
 type Download struct {
 	ID              int64
 	GID             aria2.GID
 	DisplayName     string
-	URIs            []string
-	Options         aria2.Options
+	URIs            stringSlice
+	Files           stringSlice
+	Options         Options
 	Status          aria2.Status
 	TotalLength     unit.DataSize
 	CompletedLength unit.DataSize
@@ -40,6 +88,7 @@ type DownloadState struct {
 	ErrorCode       int
 	Dir             string
 	NumFiles        int
+	Files           stringSlice
 }
 
 // DownloadStore persists download history records in SQLite.
@@ -78,25 +127,17 @@ func (s *downloadStore) Create(ctx context.Context, d *Download) error {
 		d.CompletedAt = &completed
 	}
 
-	urisJSON, err := marshalURIs(d.URIs)
-	if err != nil {
-		return err
-	}
-	optsJSON, err := marshalOptions(d.Options)
-	if err != nil {
-		return err
-	}
-
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO downloads (
-			gid, display_name, uris, options, status, total_length, completed_length,
+			gid, display_name, uris, files, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		d.GID.String(),
 		d.DisplayName,
-		urisJSON,
-		optsJSON,
+		d.URIs,
+		d.Files,
+		d.Options,
 		d.Status.String(),
 		int64(d.TotalLength),
 		int64(d.CompletedLength),
@@ -123,7 +164,7 @@ func (s *downloadStore) Create(ctx context.Context, d *Download) error {
 func (s *downloadStore) GetByID(ctx context.Context, id int64) (Download, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
-			id, gid, display_name, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, files, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		WHERE id = ?
@@ -135,7 +176,7 @@ func (s *downloadStore) GetByID(ctx context.Context, id int64) (Download, error)
 func (s *downloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
-			id, gid, display_name, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, files, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		WHERE gid = ?
@@ -147,7 +188,7 @@ func (s *downloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, 
 func (s *downloadStore) List(ctx context.Context) ([]Download, error) {
 	return s.queryDownloads(ctx, `
 		SELECT
-			id, gid, display_name, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, files, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		ORDER BY id ASC
@@ -158,7 +199,7 @@ func (s *downloadStore) List(ctx context.Context) ([]Download, error) {
 func (s *downloadStore) ListUnfinished(ctx context.Context) ([]Download, error) {
 	return s.queryDownloads(ctx, `
 		SELECT
-			id, gid, display_name, uris, options, status, total_length, completed_length,
+			id, gid, display_name, uris, files, options, status, total_length, completed_length,
 			error_code, dir, num_files, created_at, updated_at, completed_at
 		FROM downloads
 		WHERE status IN (?, ?)
@@ -177,21 +218,13 @@ func (s *downloadStore) Update(ctx context.Context, d *Download) error {
 		d.CompletedAt = &completed
 	}
 
-	urisJSON, err := marshalURIs(d.URIs)
-	if err != nil {
-		return err
-	}
-	optsJSON, err := marshalOptions(d.Options)
-	if err != nil {
-		return err
-	}
-
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE downloads
 		SET
 			gid = ?,
 			display_name = ?,
 			uris = ?,
+			files = ?,
 			options = ?,
 			status = ?,
 			total_length = ?,
@@ -205,8 +238,9 @@ func (s *downloadStore) Update(ctx context.Context, d *Download) error {
 	`,
 		d.GID.String(),
 		d.DisplayName,
-		urisJSON,
-		optsJSON,
+		d.URIs,
+		d.Files,
+		d.Options,
 		d.Status.String(),
 		int64(d.TotalLength),
 		int64(d.CompletedLength),
@@ -242,7 +276,8 @@ func (s *downloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, sta
 			dir = ?,
 			num_files = ?,
 			updated_at = ?,
-			completed_at = COALESCE(completed_at, ?)
+			completed_at = COALESCE(completed_at, ?),
+			files = ?
 		WHERE gid = ?
 	`,
 		state.DisplayName,
@@ -254,6 +289,7 @@ func (s *downloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, sta
 		state.NumFiles,
 		now,
 		completedAt,
+		state.Files,
 		gid.String(),
 	)
 	if err != nil {
@@ -328,8 +364,6 @@ func scanDownload(scanner rowScanner) (Download, error) {
 	var (
 		d           Download
 		gidStr      string
-		urisJSON    string
-		optsJSON    string
 		statusStr   string
 		totalLen    int64
 		completed   int64
@@ -342,8 +376,9 @@ func scanDownload(scanner rowScanner) (Download, error) {
 		&d.ID,
 		&gidStr,
 		&d.DisplayName,
-		&urisJSON,
-		&optsJSON,
+		&d.URIs,
+		&d.Files,
+		&d.Options,
 		&statusStr,
 		&totalLen,
 		&completed,
@@ -369,18 +404,8 @@ func scanDownload(scanner rowScanner) (Download, error) {
 	if err != nil {
 		return Download{}, err
 	}
-	uris, err := unmarshalURIs(urisJSON)
-	if err != nil {
-		return Download{}, err
-	}
-	opts, err := unmarshalOptions(optsJSON)
-	if err != nil {
-		return Download{}, err
-	}
 
 	d.GID = gid
-	d.URIs = uris
-	d.Options = opts
 	d.Status = status
 	d.TotalLength = unit.DataSize(totalLen)
 	d.CompletedLength = unit.DataSize(completed)
@@ -391,46 +416,6 @@ func scanDownload(scanner rowScanner) (Download, error) {
 		d.CompletedAt = &t
 	}
 	return d, nil
-}
-
-func marshalURIs(uris []string) (string, error) {
-	if uris == nil {
-		uris = []string{}
-	}
-	b, err := json.Marshal(uris)
-	if err != nil {
-		return "", fmt.Errorf("model: marshal uris: %w", err)
-	}
-	return string(b), nil
-}
-
-func unmarshalURIs(raw string) ([]string, error) {
-	var uris []string
-	err := json.Unmarshal([]byte(raw), &uris)
-	if err != nil {
-		return nil, fmt.Errorf("model: unmarshal uris: %w", err)
-	}
-	return uris, nil
-}
-
-func marshalOptions(opts aria2.Options) (string, error) {
-	if opts == nil {
-		opts = aria2.Options{}
-	}
-	b, err := json.Marshal(opts)
-	if err != nil {
-		return "", fmt.Errorf("model: marshal options: %w", err)
-	}
-	return string(b), nil
-}
-
-func unmarshalOptions(raw string) (aria2.Options, error) {
-	var opts aria2.Options
-	err := json.Unmarshal([]byte(raw), &opts)
-	if err != nil {
-		return nil, fmt.Errorf("model: unmarshal options: %w", err)
-	}
-	return opts, nil
 }
 
 func parseStatus(s string) (aria2.Status, error) {

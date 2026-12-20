@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"pull/internal/config"
 	"pull/internal/mathops"
 	"pull/internal/model"
+	"pull/internal/sliceutils"
 	"pull/internal/unit"
 )
 
@@ -39,10 +41,17 @@ type Entry struct {
 	ErrorCode       int
 	Dir             string
 	NumFiles        int
+	Files           []string
 }
 
 // EntryFromInfo builds an Entry from an aria2 download snapshot.
 func EntryFromInfo(gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
+	var fileName string
+	for _, f := range info.Files {
+		if fileName == "" || len(f.Path) < len(fileName) {
+			fileName = f.Path
+		}
+	}
 	return Entry{
 		GID:             gid,
 		Seq:             seq,
@@ -56,6 +65,7 @@ func EntryFromInfo(gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
 		ErrorCode:       info.ErrorCode,
 		Dir:             info.Dir,
 		NumFiles:        info.NumFiles,
+		Files:           aria2.FilePaths(info.Files),
 	}
 }
 
@@ -380,7 +390,7 @@ func (m *manager) pollOnce() {
 			continue
 		}
 		next := mergeEntry(existing, true, u.gid, existing.Seq, u.info)
-		if next != existing {
+		if !reflect.DeepEqual(next, existing) {
 			m.entries[u.gid] = next
 			changed = true
 			if !samePersistentState(existing, next) {
@@ -411,11 +421,11 @@ func (m *manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
 		seq = m.nextSeq
 	}
 	next := mergeEntry(existing, exists, gid, seq, info)
-	if exists && next == existing {
+	if exists && samePersistentState(next, existing) {
 		m.mu.Unlock()
 		return
 	}
-	persistentChanged := exists && !samePersistentState(existing, next)
+	persistentChanged := exists && !reflect.DeepEqual(existing, next)
 	m.entries[gid] = next
 	snapshot := m.snapshotLocked()
 	onChange := m.onChange
@@ -540,7 +550,7 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 	}
 
 	slog.Debug("adding the url to the session", "id", rec.ID, "gid", rec.GID)
-	newGID, err := m.session.AddURI(rec.URIs, ensureContinueOption(rec.Options))
+	newGID, err := m.session.AddURI(rec.URIs, ensureContinueOption(aria2.Options(rec.Options)))
 	if err != nil {
 		slog.Error("failed to restart unfinished download", "id", rec.ID, "gid", rec.GID, "error", err)
 		rec.Status = aria2.StatusError
@@ -565,6 +575,7 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 		rec.ErrorCode = info.ErrorCode
 		rec.Dir = info.Dir
 		rec.NumFiles = info.NumFiles
+		rec.Files = aria2.FilePaths(info.Files)
 	} else {
 		rec.Status = aria2.StatusWaiting
 	}
@@ -592,7 +603,8 @@ func (m *manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, i
 		GID:             gid,
 		DisplayName:     "",
 		URIs:            slices.Clone(uris),
-		Options:         slices.Clone(opts),
+		Files:           aria2.FilePaths(info.Files),
+		Options:         slices.Clone(model.SqliteSlice[[2]string](opts)),
 		Status:          aria2.StatusWaiting,
 		TotalLength:     0,
 		CompletedLength: 0,
@@ -686,16 +698,6 @@ func mergeEntry(existing Entry, exists bool, gid aria2.GID, seq uint64, info ari
 	return next
 }
 
-func samePersistentState(a, b Entry) bool {
-	return a.DisplayName == b.DisplayName &&
-		a.Status == b.Status &&
-		a.TotalLength == b.TotalLength &&
-		a.CompletedLength == b.CompletedLength &&
-		a.ErrorCode == b.ErrorCode &&
-		a.Dir == b.Dir &&
-		a.NumFiles == b.NumFiles
-}
-
 func stateFromEntry(e Entry) model.DownloadState {
 	return model.DownloadState{
 		DisplayName:     e.DisplayName,
@@ -705,6 +707,7 @@ func stateFromEntry(e Entry) model.DownloadState {
 		ErrorCode:       e.ErrorCode,
 		Dir:             e.Dir,
 		NumFiles:        e.NumFiles,
+		Files:           e.Files,
 	}
 }
 
@@ -722,7 +725,19 @@ func entryFromRecord(rec model.Download, seq uint64) Entry {
 		ErrorCode:       rec.ErrorCode,
 		Dir:             rec.Dir,
 		NumFiles:        rec.NumFiles,
+		Files:           rec.Files,
 	}
+}
+
+func samePersistentState(a, b Entry) bool {
+	return a.DisplayName == b.DisplayName &&
+		a.Status == b.Status &&
+		a.TotalLength == b.TotalLength &&
+		a.CompletedLength == b.CompletedLength &&
+		a.ErrorCode == b.ErrorCode &&
+		a.Dir == b.Dir &&
+		a.NumFiles == b.NumFiles &&
+		sliceutils.Equal(a.Files, b.Files)
 }
 
 func ensureContinueOption(opts aria2.Options) aria2.Options {

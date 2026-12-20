@@ -2,9 +2,11 @@ package widget
 
 import (
 	"log/slog"
+	"strings"
 
 	"pull/internal/aria2"
 	"pull/internal/downloader"
+	"pull/internal/mathops"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -38,7 +40,12 @@ var (
 	)
 	downloadIDStyle = s.Of(
 		s.TextColor(s.Palette.TextMuted),
-		s.FontSize(11),
+		s.FontSize(12),
+		s.MaxLines(1),
+	)
+	outPathStyle = s.Of(
+		s.TextColor(s.Palette.TextMuted),
+		s.FontSize(12),
 		s.MaxLines(1),
 	)
 	downloadStatusStyle = s.Of(
@@ -46,6 +53,10 @@ var (
 		s.NoShrink(true),
 		s.NoWrap(true),
 		s.MaxLines(1),
+	)
+	downloadProgressColumnStyle = s.Of(
+		s.Width(200),
+		s.Gap(5),
 	)
 	downloadProgressRowStyle = s.Of(
 		s.NoShrink(true),
@@ -59,27 +70,25 @@ var (
 	downloadCompletedStyle = s.Of(
 		downloadSizeTextStyle,
 		s.TextColor(s.Palette.Success),
-	)
-	downloadSeparatorStyle = s.Of(
-		downloadSizeTextStyle,
-		s.TextColor(s.Palette.TextMuted),
+		s.FontSize(12),
 	)
 	downloadTotalStyle = s.Of(
 		downloadSizeTextStyle,
 		s.TextColor(s.Palette.TextMuted),
+		s.FontSize(12),
 	)
 	downloadSpeedStyle = s.Of(
-		s.TextColor(s.Palette.Warning),
 		s.NoShrink(true),
 		s.NoWrap(true),
 		s.MaxLines(1),
+		s.FontSize(12),
 	)
 )
 
 // DownloadRow renders a reactive download row backed by a ForStore item store.
 func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	id := entry.Select(func(e *downloader.Entry) string { return e.GID.String() })
-	hasDisplayName := entry.Select(func(e *downloader.Entry) bool { return e.DisplayName != "" })
+	showID := entry.Select(func(e *downloader.Entry) bool { return e.DisplayName != "" || strings.Join(e.Files, "") != "" })
 	name := entry.Select(func(e *downloader.Entry) string {
 		if e.DisplayName != "" {
 			return e.DisplayName
@@ -95,11 +104,24 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	status := entry.Select(func(e *downloader.Entry) string { return e.Status.String() })
 	completed := entry.Select(func(e *downloader.Entry) string { return e.CompletedLength.String() })
 	total := entry.Select(func(e *downloader.Entry) string { return e.TotalLength.String() })
+	perc := entry.Select(func(e *downloader.Entry) float64 {
+		return mathops.RatToFloat64(e.CompletedLength, e.TotalLength)
+	})
 	speed := entry.Select(func(e *downloader.Entry) string {
 		if e.Status == aria2.StatusActive {
 			return e.DownloadSpeed.String()
 		}
 		return "0 B/s"
+	})
+
+	outPath := entry.Select(func(e *downloader.Entry) string {
+		var fileName string
+		for _, f := range e.Files {
+			if fileName == "" || len(f) < len(fileName) {
+				fileName = f
+			}
+		}
+		return fileName
 	})
 
 	ui.Row().Style(downloadRowStyle).ContextMenu(func(m *ui.Menu) {
@@ -112,15 +134,20 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 		})
 		ui.Column().Style(downloadHeroColumnStyle).Children(func() {
 			ui.Text(name).Style(downloadNameStyle)
-			ui.Show(hasDisplayName.Get, func() {
+			ui.Show(showID, func() {
+				ui.Text(outPath).Style(outPathStyle)
+			}, func() {
 				ui.Text(id).Style(downloadIDStyle)
 			})
 		})
 		ui.Text(status).Style(downloadStatusStyle)
-		ui.Row().Style(downloadProgressRowStyle).Children(func() {
-			ui.Text(completed).Style(downloadCompletedStyle)
-			ui.Text("/").Style(downloadSeparatorStyle)
-			ui.Text(total).Style(downloadTotalStyle)
+		ui.Column().Style(downloadProgressColumnStyle).Children(func() {
+			ui.ProgressBar(perc)
+			ui.Row().Style(downloadProgressRowStyle).Children(func() {
+				ui.Text(completed).Style(downloadCompletedStyle)
+				ui.Spacer()
+				ui.Text(total).Style(downloadTotalStyle)
+			})
 		})
 		ui.Text(speed).Style(downloadSpeedStyle)
 	})

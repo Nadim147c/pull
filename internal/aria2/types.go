@@ -140,6 +140,7 @@ type DownloadInfo struct {
 	Dir             string
 	NumFiles        int
 	DisplayName     string
+	Files           []File
 }
 
 // URI is one source of a file.
@@ -156,6 +157,14 @@ type File struct {
 	CompletedLength int64
 	Selected        bool
 	URIs            []URI
+}
+
+func FilePaths(files []File) []string {
+	paths := make([]string, len(files))
+	for i, v := range files {
+		paths[i] = v.Path
+	}
+	return paths
 }
 
 // BtMetaInfo is the data read from a .torrent file.

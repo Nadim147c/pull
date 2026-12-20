@@ -132,6 +132,17 @@ func byGID(gid GID, fn func(uintptr, uint64, **byte, *uintptr) int32) func(uintp
 func (s *Session) Info(gid GID) (info DownloadInfo, err error) {
 	err = s.query("GetDownloadHandle", byGID(gid, api.GetInfo),
 		func(d *decoder) { info = d.info() })
+	if err != nil {
+		return info, err
+	}
+	err = s.query("GetFiles", byGID(gid, api.GetFiles),
+		func(d *decoder) {
+			count := d.u32()
+			info.Files = make([]File, count)
+			for i := range count {
+				info.Files[i] = d.file()
+			}
+		})
 	return info, err
 }
 

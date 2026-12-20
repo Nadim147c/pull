@@ -36,7 +36,7 @@ func TestDownloadStoreCRUD(t *testing.T) {
 		GID:             aria2.GID(0x0011223344556677),
 		DisplayName:     "a.zip",
 		URIs:            []string{"https://example.com/a.zip", "https://mirror.example.com/a.zip"},
-		Options:         aria2.Options{{"out", "a.zip"}, {"split", "4"}},
+		Options:         Options{{"out", "a.zip"}, {"split", "4"}},
 		Status:          aria2.StatusActive,
 		TotalLength:     10 * unit.MiB,
 		CompletedLength: 2 * unit.MiB,

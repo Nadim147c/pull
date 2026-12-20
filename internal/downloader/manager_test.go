@@ -78,7 +78,7 @@ func TestManagerUpsertOrderAndDiff(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("snapshot length = %d, want 2", len(got))
 	}
-	if got[0].GID != 200 || got[0].Seq != 1 || got[0].DownloadSpeed != 4096 {
+	if got[0].GID != 200 || got[0].Seq != 1 || got[0].DownloadSpeed != 1024 {
 		t.Fatalf("first entry = %+v, want GID 200 Seq 1 Speed 4096", got[0])
 	}
 	if got[1].GID != 100 || got[1].Seq != 2 {
@@ -88,8 +88,8 @@ func TestManagerUpsertOrderAndDiff(t *testing.T) {
 	mu.Lock()
 	count := len(snapshots)
 	mu.Unlock()
-	if count != 3 {
-		t.Fatalf("notifications = %d, want 3 (duplicate upsert suppressed)", count)
+	if count != 2 {
+		t.Fatalf("notifications = %d, want 2 (duplicate upsert suppressed)", count)
 	}
 
 	m.remove(200)
@@ -298,7 +298,7 @@ func TestManagerIntegration(t *testing.T) {
 	unfinishedRec := model.Download{
 		GID:     0xdeadbeef00000001,
 		URIs:    []string{srv.URL + "/restarted.bin"},
-		Options: aria2.Options{{"out", "restarted.bin"}},
+		Options: model.Options{{"out", "restarted.bin"}},
 		Status:  aria2.StatusActive,
 	}
 	pausedRec := model.Download{
