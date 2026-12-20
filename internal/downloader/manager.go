@@ -19,15 +19,6 @@ import (
 	"pull/internal/unit"
 )
 
-// HistoryStore persists download history records and loads them on startup.
-type HistoryStore interface {
-	Create(ctx context.Context, d *model.Download) error
-	List(ctx context.Context) ([]model.Download, error)
-	Update(ctx context.Context, d *model.Download) error
-	UpdateStateByGID(ctx context.Context, gid aria2.GID, state model.DownloadState) error
-	UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error
-}
-
 // ErrEmptyURI is returned when AddURI is called without a non-empty URI.
 var ErrEmptyURI = errors.New("downloader: empty URI")
 
@@ -74,14 +65,14 @@ func (e Entry) NeedsPoll() bool {
 type Config struct {
 	Aria2Options map[string]string
 	PollInterval time.Duration
-	Store        HistoryStore
+	Store        *model.DownloadStore
 	OnChange     func([]Entry)
 }
 
 // Manager coordinates an aria2 session, download state tracking, and polling.
 type Manager struct {
 	session      *aria2.Session
-	store        HistoryStore
+	store        *model.DownloadStore
 	pollInterval time.Duration
 	ctx          context.Context
 	cancel       context.CancelFunc
