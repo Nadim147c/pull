@@ -13,7 +13,12 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "aarch64-darwin"
       ];
+      perSystem = { pkgs, ... }: {
+        packages = rec {
+          default = rong;
+          rong = pkgs.callPackage ./nix/package.nix { };
+        };
+      };
     };
 }
