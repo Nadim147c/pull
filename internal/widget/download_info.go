@@ -77,7 +77,7 @@ var (
 )
 
 // DownloadRow renders a reactive download row backed by a ForStore item store.
-func DownloadRow(mgr *downloader.Manager, entry *ui.Store[downloader.Entry]) {
+func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	id := entry.Select(func(e *downloader.Entry) string { return e.GID.String() })
 	hasDisplayName := entry.Select(func(e *downloader.Entry) bool { return e.DisplayName != "" })
 	name := entry.Select(func(e *downloader.Entry) string {
@@ -121,7 +121,7 @@ func DownloadRow(mgr *downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	})
 }
 
-func toggleDownload(c *ui.Context, mgr *downloader.Manager, e downloader.Entry) {
+func toggleDownload(c *ui.Context, mgr downloader.Manager, e downloader.Entry) {
 	if e.Status == aria2.StatusActive {
 		if err := mgr.Pause(e.GID, false); err != nil {
 			c.Toast("failed to pause " + e.GID.String())
@@ -140,7 +140,7 @@ func toggleDownload(c *ui.Context, mgr *downloader.Manager, e downloader.Entry) 
 	slog.Info("unpaused download", "gid", e.GID)
 }
 
-func restartDownload(c *ui.Context, mgr *downloader.Manager, gid aria2.GID) {
+func restartDownload(c *ui.Context, mgr downloader.Manager, gid aria2.GID) {
 	if err := mgr.Restart(gid); err != nil {
 		c.Toast("failed to restart " + gid.String())
 		slog.Error("failed to restart download", "gid", gid, "error", err)

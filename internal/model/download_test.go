@@ -13,7 +13,7 @@ import (
 	"pull/internal/unit"
 )
 
-func openTestStore(t *testing.T) *DownloadStore {
+func openTestStore(t *testing.T) DownloadStore {
 	t.Helper()
 	d, err := db.Open(context.Background(), ":memory:")
 	if err != nil {

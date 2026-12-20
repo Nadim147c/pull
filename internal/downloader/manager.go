@@ -68,14 +68,14 @@ func (e Entry) NeedsPoll() bool {
 type Config struct {
 	Aria2Options map[string]string
 	PollInterval time.Duration
-	Store        *model.DownloadStore
+	Store        model.DownloadStore
 	OnChange     func([]Entry)
 }
 
-// Manager coordinates an aria2 session, download state tracking, and polling.
-type Manager struct {
+// manager coordinates an aria2 session, download state tracking, and polling.
+type manager struct {
 	session      *aria2.Session
-	store        *model.DownloadStore
+	store        model.DownloadStore
 	pollInterval time.Duration
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -91,8 +91,19 @@ type Manager struct {
 	closeErr  error
 }
 
+type Manager interface {
+	AddURI(uris []string, opts aria2.Options) (aria2.GID, error)
+	Close() error
+	Pause(gid aria2.GID, force bool) error
+	Remove(gid aria2.GID, force bool) error
+	Restart(gid aria2.GID) error
+	SetOnChange(fn func([]Entry))
+	Snapshot() []Entry
+	Unpause(gid aria2.GID) error
+}
+
 // New initializes aria2, opens a session, restores history, and starts background processing.
-func New(parent context.Context, cfg Config) (*Manager, error) {
+func New(parent context.Context, cfg Config) (Manager, error) {
 	if err := aria2.Init(); err != nil {
 		return nil, err
 	}
@@ -103,7 +114,7 @@ func New(parent context.Context, cfg Config) (*Manager, error) {
 	}
 
 	ctx, cancel := context.WithCancel(parent)
-	m := &Manager{
+	m := &manager{
 		session:      nil,
 		store:        cfg.Store,
 		pollInterval: interval,
@@ -158,14 +169,14 @@ func New(parent context.Context, cfg Config) (*Manager, error) {
 }
 
 // SetOnChange registers a callback invoked with the ordered snapshot whenever entries change.
-func (m *Manager) SetOnChange(fn func([]Entry)) {
+func (m *manager) SetOnChange(fn func([]Entry)) {
 	m.mu.Lock()
 	m.onChange = fn
 	m.mu.Unlock()
 }
 
 // AddURI validates and queues a download, returning its GID.
-func (m *Manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
+func (m *manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
 	cleaned := make([]string, 0, len(uris))
 	for _, u := range uris {
 		if trimmed := strings.TrimSpace(u); trimmed != "" {
@@ -190,7 +201,7 @@ func (m *Manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
 }
 
 // Pause pauses a download and updates its tracked state.
-func (m *Manager) Pause(gid aria2.GID, force bool) error {
+func (m *manager) Pause(gid aria2.GID, force bool) error {
 	if err := m.session.Pause(gid, force); err != nil {
 		return err
 	}
@@ -202,7 +213,7 @@ func (m *Manager) Pause(gid aria2.GID, force bool) error {
 
 // Unpause resumes a paused download and updates its tracked state.
 // If the download is not present in the aria2 session, it restarts from the store.
-func (m *Manager) Unpause(gid aria2.GID) error {
+func (m *manager) Unpause(gid aria2.GID) error {
 	if err := m.session.Unpause(gid); err != nil {
 		if errors.Is(err, aria2.ErrNotFound) {
 			return m.Restart(gid)
@@ -219,7 +230,7 @@ func (m *Manager) Unpause(gid aria2.GID) error {
 }
 
 // Restart restarts a download from its persisted record and updates its tracked state.
-func (m *Manager) Restart(gid aria2.GID) error {
+func (m *manager) Restart(gid aria2.GID) error {
 	if m.store == nil {
 		return ErrStoreUnavailable
 	}
@@ -247,7 +258,7 @@ func (m *Manager) Restart(gid aria2.GID) error {
 }
 
 // Remove stops and removes a download from the session and tracked list.
-func (m *Manager) Remove(gid aria2.GID, force bool) error {
+func (m *manager) Remove(gid aria2.GID, force bool) error {
 	if err := m.session.Remove(gid, force); err != nil && !errors.Is(err, aria2.ErrNotFound) {
 		return err
 	}
@@ -257,7 +268,7 @@ func (m *Manager) Remove(gid aria2.GID, force bool) error {
 }
 
 // Snapshot returns a copy of all tracked downloads in insertion order.
-func (m *Manager) Snapshot() []Entry {
+func (m *manager) Snapshot() []Entry {
 	m.mu.Lock()
 	snapshot := m.snapshotLocked()
 	m.mu.Unlock()
@@ -265,7 +276,7 @@ func (m *Manager) Snapshot() []Entry {
 }
 
 // Close stops background loops and closes the underlying aria2 session.
-func (m *Manager) Close() error {
+func (m *manager) Close() error {
 	m.closeOnce.Do(func() {
 		m.cancel()
 		m.wg.Wait()
@@ -278,7 +289,7 @@ func (m *Manager) Close() error {
 	return m.closeErr
 }
 
-func (m *Manager) handleEvent(s *aria2.Session, event aria2.Event, gid aria2.GID) {
+func (m *manager) handleEvent(s *aria2.Session, event aria2.Event, gid aria2.GID) {
 	info, err := s.Info(gid)
 	if err != nil {
 		if errors.Is(err, aria2.ErrNotFound) {
@@ -300,7 +311,7 @@ func (m *Manager) handleEvent(s *aria2.Session, event aria2.Event, gid aria2.GID
 	m.upsert(gid, info)
 }
 
-func (m *Manager) pollLoop(ctx context.Context) {
+func (m *manager) pollLoop(ctx context.Context) {
 	ticker := time.NewTicker(m.pollInterval)
 	defer ticker.Stop()
 
@@ -314,7 +325,7 @@ func (m *Manager) pollLoop(ctx context.Context) {
 	}
 }
 
-func (m *Manager) pollOnce() {
+func (m *manager) pollOnce() {
 	m.mu.Lock()
 	gids := make([]aria2.GID, 0, len(m.entries))
 	for gid, entry := range m.entries {
@@ -379,7 +390,7 @@ func (m *Manager) pollOnce() {
 	}
 }
 
-func (m *Manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
+func (m *manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
 	m.mu.Lock()
 	existing, exists := m.entries[gid]
 	seq := existing.Seq
@@ -406,7 +417,7 @@ func (m *Manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
 	}
 }
 
-func (m *Manager) remove(gid aria2.GID) {
+func (m *manager) remove(gid aria2.GID) {
 	m.mu.Lock()
 	if _, exists := m.entries[gid]; !exists {
 		m.mu.Unlock()
@@ -422,7 +433,7 @@ func (m *Manager) remove(gid aria2.GID) {
 	}
 }
 
-func (m *Manager) restoreHistory(ctx context.Context) error {
+func (m *manager) restoreHistory(ctx context.Context) error {
 	if m.store == nil {
 		return nil
 	}
@@ -454,7 +465,7 @@ func (m *Manager) restoreHistory(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) removeIfActive(gid aria2.GID) error {
+func (m *manager) removeIfActive(gid aria2.GID) error {
 	info, err := m.session.Info(gid)
 	if errors.Is(err, aria2.ErrNotFound) {
 		return nil
@@ -471,7 +482,7 @@ func (m *Manager) removeIfActive(gid aria2.GID) error {
 	return nil
 }
 
-func (m *Manager) replaceEntry(oldGID aria2.GID, rec model.Download, prevSeq uint64) {
+func (m *manager) replaceEntry(oldGID aria2.GID, rec model.Download, prevSeq uint64) {
 	m.mu.Lock()
 	seq := prevSeq
 	if seq == 0 {
@@ -503,7 +514,7 @@ func (m *Manager) replaceEntry(oldGID aria2.GID, rec model.Download, prevSeq uin
 	}
 }
 
-func (m *Manager) restartRecord(ctx context.Context, rec model.Download) (model.Download, error) {
+func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.Download, error) {
 	if len(rec.URIs) == 0 {
 		slog.Warn("unfinished download has no URIs; marking as error", "id", rec.ID, "gid", rec.GID)
 		rec.Status = aria2.StatusError
@@ -551,7 +562,7 @@ func (m *Manager) restartRecord(ctx context.Context, rec model.Download) (model.
 	return rec, nil
 }
 
-func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, info aria2.DownloadInfo, hasInfo bool) {
+func (m *manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, info aria2.DownloadInfo, hasInfo bool) {
 	if m.store == nil {
 		return
 	}
@@ -602,7 +613,7 @@ func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, i
 	}
 }
 
-func (m *Manager) persistState(gid aria2.GID) {
+func (m *manager) persistState(gid aria2.GID) {
 	if m.store == nil {
 		return
 	}
@@ -623,7 +634,7 @@ func (m *Manager) persistState(gid aria2.GID) {
 	}
 }
 
-func (m *Manager) persistStatus(gid aria2.GID, status aria2.Status) {
+func (m *manager) persistStatus(gid aria2.GID, status aria2.Status) {
 	if m.store == nil {
 		return
 	}
@@ -637,7 +648,7 @@ func (m *Manager) persistStatus(gid aria2.GID, status aria2.Status) {
 	}
 }
 
-func (m *Manager) persistContext() context.Context {
+func (m *manager) persistContext() context.Context {
 	if m.ctx != nil {
 		return context.WithoutCancel(m.ctx)
 	}
@@ -707,7 +718,7 @@ func ensureContinueOption(opts aria2.Options) aria2.Options {
 	return append(out, [2]string{"continue", "true"})
 }
 
-func (m *Manager) snapshotLocked() []Entry {
+func (m *manager) snapshotLocked() []Entry {
 	out := make([]Entry, 0, len(m.entries))
 	for _, entry := range m.entries {
 		out = append(out, entry)

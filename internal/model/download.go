@@ -43,17 +43,29 @@ type DownloadState struct {
 }
 
 // DownloadStore persists download history records in SQLite.
-type DownloadStore struct {
+type downloadStore struct {
 	db *sql.DB
 }
 
+type DownloadStore interface {
+	Create(ctx context.Context, d *Download) error
+	Delete(ctx context.Context, id int64) error
+	GetByGID(ctx context.Context, gid aria2.GID) (Download, error)
+	GetByID(ctx context.Context, id int64) (Download, error)
+	List(ctx context.Context) ([]Download, error)
+	ListUnfinished(ctx context.Context) ([]Download, error)
+	Update(ctx context.Context, d *Download) error
+	UpdateStateByGID(ctx context.Context, gid aria2.GID, state DownloadState) error
+	UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error
+}
+
 // NewDownloadStore creates a DownloadStore backed by conn.
-func NewDownloadStore(conn *sql.DB) *DownloadStore {
-	return &DownloadStore{db: conn}
+func NewDownloadStore(conn *sql.DB) DownloadStore {
+	return &downloadStore{db: conn}
 }
 
 // Create inserts a new download record and populates d.ID and default timestamps.
-func (s *DownloadStore) Create(ctx context.Context, d *Download) error {
+func (s *downloadStore) Create(ctx context.Context, d *Download) error {
 	now := time.Now().UTC()
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = now
@@ -108,7 +120,7 @@ func (s *DownloadStore) Create(ctx context.Context, d *Download) error {
 }
 
 // GetByID returns the download record with the given ID, or sql.ErrNoRows if absent.
-func (s *DownloadStore) GetByID(ctx context.Context, id int64) (Download, error) {
+func (s *downloadStore) GetByID(ctx context.Context, id int64) (Download, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
 			id, gid, display_name, uris, options, status, total_length, completed_length,
@@ -120,7 +132,7 @@ func (s *DownloadStore) GetByID(ctx context.Context, id int64) (Download, error)
 }
 
 // GetByGID returns the download record with the given GID, or sql.ErrNoRows if absent.
-func (s *DownloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, error) {
+func (s *downloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
 			id, gid, display_name, uris, options, status, total_length, completed_length,
@@ -132,7 +144,7 @@ func (s *DownloadStore) GetByGID(ctx context.Context, gid aria2.GID) (Download, 
 }
 
 // List returns all download records ordered by insertion ID.
-func (s *DownloadStore) List(ctx context.Context) ([]Download, error) {
+func (s *downloadStore) List(ctx context.Context) ([]Download, error) {
 	return s.queryDownloads(ctx, `
 		SELECT
 			id, gid, display_name, uris, options, status, total_length, completed_length,
@@ -143,7 +155,7 @@ func (s *DownloadStore) List(ctx context.Context) ([]Download, error) {
 }
 
 // ListUnfinished returns active and waiting downloads ordered by insertion ID.
-func (s *DownloadStore) ListUnfinished(ctx context.Context) ([]Download, error) {
+func (s *downloadStore) ListUnfinished(ctx context.Context) ([]Download, error) {
 	return s.queryDownloads(ctx, `
 		SELECT
 			id, gid, display_name, uris, options, status, total_length, completed_length,
@@ -155,7 +167,7 @@ func (s *DownloadStore) ListUnfinished(ctx context.Context) ([]Download, error) 
 }
 
 // Update updates all mutable fields of the download identified by d.ID.
-func (s *DownloadStore) Update(ctx context.Context, d *Download) error {
+func (s *downloadStore) Update(ctx context.Context, d *Download) error {
 	now := time.Now().UTC()
 	if d.UpdatedAt.IsZero() {
 		d.UpdatedAt = now
@@ -212,7 +224,7 @@ func (s *DownloadStore) Update(ctx context.Context, d *Download) error {
 }
 
 // UpdateStateByGID updates mutable progress and status fields for the download with gid.
-func (s *DownloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, state DownloadState) error {
+func (s *downloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, state DownloadState) error {
 	now := time.Now().UTC().UnixNano()
 	var completedAt sql.NullInt64
 	if state.Status == aria2.StatusComplete {
@@ -251,7 +263,7 @@ func (s *DownloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, sta
 }
 
 // UpdateStatusByGID sets only the status (and updated_at/completed_at) of the download with gid.
-func (s *DownloadStore) UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error {
+func (s *downloadStore) UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error {
 	now := time.Now().UTC().UnixNano()
 	var completedAt sql.NullInt64
 	if status == aria2.StatusComplete {
@@ -278,7 +290,7 @@ func (s *DownloadStore) UpdateStatusByGID(ctx context.Context, gid aria2.GID, st
 }
 
 // Delete removes the download record with the given ID, or returns sql.ErrNoRows if absent.
-func (s *DownloadStore) Delete(ctx context.Context, id int64) error {
+func (s *downloadStore) Delete(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM downloads WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("model: delete download: %w", err)
@@ -286,7 +298,7 @@ func (s *DownloadStore) Delete(ctx context.Context, id int64) error {
 	return requireAffected(res)
 }
 
-func (s *DownloadStore) queryDownloads(ctx context.Context, query string, args ...any) ([]Download, error) {
+func (s *downloadStore) queryDownloads(ctx context.Context, query string, args ...any) ([]Download, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("model: query downloads: %w", err)

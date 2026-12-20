@@ -16,7 +16,7 @@ import (
 
 // App coordinates UI state and user actions with the download service.
 type App struct {
-	service   *downloader.Manager
+	service   downloader.Manager
 	url       *ui.Signal[string]
 	errorMsg  *ui.Signal[string]
 	downloads *ui.Store[[]downloader.Entry]
@@ -28,7 +28,7 @@ type App struct {
 }
 
 // New creates an App bound to service.
-func New(service *downloader.Manager) *App {
+func New(service downloader.Manager) *App {
 	a := &App{
 		service:   service,
 		url:       ui.NewSignal(""),

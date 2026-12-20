@@ -49,7 +49,7 @@ func TestManagerUpsertOrderAndDiff(t *testing.T) {
 		mu        sync.Mutex
 		snapshots [][]Entry
 	)
-	m := &Manager{
+	m := &manager{
 		session:      nil,
 		pollInterval: time.Second,
 		cancel:       func() {},
