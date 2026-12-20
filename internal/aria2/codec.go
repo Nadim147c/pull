@@ -12,10 +12,17 @@ var le = binary.LittleEndian
 
 var errMalformed = errors.New("aria2: malformed data from wrapper")
 
+func appendUint32Len(b []byte, n int) []byte {
+	if n < 0 || int64(n) > int64(^uint32(0)) {
+		panic("aria2: encoded length exceeds uint32")
+	}
+	return le.AppendUint32(b, uint32(n))
+}
+
 func encodeStrings(list []string) []byte {
-	b := le.AppendUint32(nil, uint32(len(list)))
+	b := appendUint32Len(nil, len(list))
 	for _, s := range list {
-		b = le.AppendUint32(b, uint32(len(s)))
+		b = appendUint32Len(b, len(s))
 		b = append(b, s...)
 	}
 	return b
@@ -60,8 +67,22 @@ func (d *decoder) u64() uint64 {
 	return 0
 }
 
-func (d *decoder) i32() int      { return int(int32(d.u32())) }
-func (d *decoder) i64() int64    { return int64(d.u64()) }
+func (d *decoder) i32() int {
+	u := d.u32()
+	if u <= ^uint32(0)>>1 {
+		return int(u)
+	}
+	return -1 - int(^u)
+}
+
+func (d *decoder) i64() int64 {
+	u := d.u64()
+	if u <= ^uint64(0)>>1 {
+		return int64(u)
+	}
+	return -1 - int64(^u) //nolint
+}
+
 func (d *decoder) bytes() []byte { return d.next(int(d.u32())) }
 func (d *decoder) str() string   { return string(d.bytes()) }
 
@@ -107,8 +128,8 @@ func (d *decoder) file() File {
 		Length:          d.i64(),
 		CompletedLength: d.i64(),
 		Selected:        d.i32() != 0,
+		URIs:            make([]URI, d.count(8)),
 	}
-	f.URIs = make([]URI, d.count(8))
 	for i := range f.URIs {
 		f.URIs[i] = URI{URI: d.str(), Status: URIStatus(d.i32())}
 	}
@@ -139,7 +160,13 @@ func (d *decoder) info() DownloadInfo {
 }
 
 func (d *decoder) btMetaInfo() BtMetaInfo {
-	m := BtMetaInfo{AnnounceList: make([][]string, d.count(4))}
+	m := BtMetaInfo{
+		AnnounceList: make([][]string, d.count(4)),
+		Comment:      "",
+		CreationDate: time.Time{},
+		Mode:         BtFileMode(0),
+		Name:         "",
+	}
 	for i := range m.AnnounceList {
 		m.AnnounceList[i] = d.strings()
 	}
