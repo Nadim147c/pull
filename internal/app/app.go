@@ -122,7 +122,8 @@ func (a *App) submitURL() {
 	a.url.Set("")
 
 	a.wg.Go(func() {
-		if _, err := a.service.AddURI([]string{raw}, nil); err != nil {
+		_, err := a.service.AddURI([]string{raw}, nil)
+		if err != nil {
 			slog.Error("failed to add download URI", "uri", raw, "error", err)
 			a.postUpdate(func() {
 				a.errorMsg.Set(err.Error())

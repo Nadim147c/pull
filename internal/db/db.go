@@ -44,7 +44,8 @@ var DB = sync.OnceValue(func() *Database {
 // Use ":memory:" for an in-memory database (e.g., in tests).
 func Open(ctx context.Context, path string) (*Database, error) {
 	if !isMemoryPath(path) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		err := os.MkdirAll(filepath.Dir(path), 0o750)
+		if err != nil {
 			return nil, fmt.Errorf("db: create directory: %w", err)
 		}
 	}
@@ -56,13 +57,15 @@ func Open(ctx context.Context, path string) (*Database, error) {
 	}
 	conn.SetMaxOpenConns(1)
 
-	if err := conn.PingContext(ctx); err != nil {
+	err = conn.PingContext(ctx)
+	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("db: ping sqlite: %w", err)
 	}
 
 	d := &Database{DB: conn}
-	if err := d.Migrate(ctx); err != nil {
+	err = d.Migrate(ctx)
+	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -74,11 +77,13 @@ func (d *Database) Migrate(ctx context.Context) error {
 	migrateMu.Lock()
 	defer migrateMu.Unlock()
 
-	if err := goose.SetDialect("sqlite3"); err != nil {
+	err := goose.SetDialect("sqlite3")
+	if err != nil {
 		return fmt.Errorf("db: set goose dialect: %w", err)
 	}
 	goose.SetBaseFS(fstest.MapFS{})
-	if err := goose.UpContext(ctx, d.DB, "."); err != nil {
+	err = goose.UpContext(ctx, d.DB, ".")
+	if err != nil {
 		return fmt.Errorf("db: run migrations: %w", err)
 	}
 	return nil
@@ -89,11 +94,13 @@ func (d *Database) Rollback(ctx context.Context) error {
 	migrateMu.Lock()
 	defer migrateMu.Unlock()
 
-	if err := goose.SetDialect("sqlite3"); err != nil {
+	err := goose.SetDialect("sqlite3")
+	if err != nil {
 		return fmt.Errorf("db: set goose dialect: %w", err)
 	}
 	goose.SetBaseFS(fstest.MapFS{})
-	if err := goose.DownContext(ctx, d.DB, "."); err != nil {
+	err = goose.DownContext(ctx, d.DB, ".")
+	if err != nil {
 		return fmt.Errorf("db: rollback migration: %w", err)
 	}
 	return nil

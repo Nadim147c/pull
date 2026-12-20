@@ -146,13 +146,15 @@ func (s *Session) Run(ctx context.Context) error {
 			switch {
 			case stopAt.IsZero():
 				slog.Info("trying to stop aria2 session")
-				if err := s.Shutdown(false); err != nil {
+				err := s.Shutdown(false)
+				if err != nil {
 					return err
 				}
 				stopAt = time.Now()
 			case !forced && time.Since(stopAt) > ShutdownGrace:
 				slog.Warn("trying force to stop aria2 session")
-				if err := s.Shutdown(true); err != nil {
+				err := s.Shutdown(true)
+				if err != nil {
 					return err
 				}
 				forced = true

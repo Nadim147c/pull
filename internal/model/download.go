@@ -313,7 +313,8 @@ func (s *downloadStore) queryDownloads(ctx context.Context, query string, args .
 		}
 		out = append(out, d)
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	if err != nil {
 		return nil, fmt.Errorf("model: iterate downloads: %w", err)
 	}
 	return out, nil
@@ -405,7 +406,8 @@ func marshalURIs(uris []string) (string, error) {
 
 func unmarshalURIs(raw string) ([]string, error) {
 	var uris []string
-	if err := json.Unmarshal([]byte(raw), &uris); err != nil {
+	err := json.Unmarshal([]byte(raw), &uris)
+	if err != nil {
 		return nil, fmt.Errorf("model: unmarshal uris: %w", err)
 	}
 	return uris, nil
@@ -424,7 +426,8 @@ func marshalOptions(opts aria2.Options) (string, error) {
 
 func unmarshalOptions(raw string) (aria2.Options, error) {
 	var opts aria2.Options
-	if err := json.Unmarshal([]byte(raw), &opts); err != nil {
+	err := json.Unmarshal([]byte(raw), &opts)
+	if err != nil {
 		return nil, fmt.Errorf("model: unmarshal options: %w", err)
 	}
 	return opts, nil

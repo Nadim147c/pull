@@ -104,7 +104,8 @@ type Manager interface {
 
 // New initializes aria2, opens a session, restores history, and starts background processing.
 func New(parent context.Context, cfg Config) (Manager, error) {
-	if err := aria2.Init(); err != nil {
+	err := aria2.Init()
+	if err != nil {
 		return nil, err
 	}
 
@@ -145,17 +146,20 @@ func New(parent context.Context, cfg Config) (Manager, error) {
 	}
 	m.session = session
 
-	if err := m.restoreHistory(ctx); err != nil {
+	err = m.restoreHistory(ctx)
+	if err != nil {
 		cancel()
-		if _, closeErr := session.Close(); closeErr != nil && !errors.Is(closeErr, aria2.ErrClosed) {
+		_, closeErr := session.Close()
+		if closeErr != nil && !errors.Is(closeErr, aria2.ErrClosed) {
 			slog.Warn("failed to close aria2 session after restore error", "error", closeErr)
 		}
 		return nil, err
 	}
 
 	m.wg.Go(func() {
-		if err := session.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("failed to run aria2 session", "error", err)
+		runErr := session.Run(ctx)
+		if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			slog.Error("failed to run aria2 session", "error", runErr)
 		} else {
 			slog.Info("stopped aria2 session")
 		}
@@ -202,10 +206,12 @@ func (m *manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
 
 // Pause pauses a download and updates its tracked state.
 func (m *manager) Pause(gid aria2.GID, force bool) error {
-	if err := m.session.Pause(gid, force); err != nil {
+	err := m.session.Pause(gid, force)
+	if err != nil {
 		return err
 	}
-	if info, err := m.session.Info(gid); err == nil {
+	info, err := m.session.Info(gid)
+	if err == nil {
 		m.upsert(gid, info)
 	}
 	return nil
@@ -214,16 +220,19 @@ func (m *manager) Pause(gid aria2.GID, force bool) error {
 // Unpause resumes a paused download and updates its tracked state.
 // If the download is not present in the aria2 session, it restarts from the store.
 func (m *manager) Unpause(gid aria2.GID) error {
-	if err := m.session.Unpause(gid); err != nil {
+	err := m.session.Unpause(gid)
+	if err != nil {
 		if errors.Is(err, aria2.ErrNotFound) {
 			return m.Restart(gid)
 		}
-		if _, infoErr := m.session.Info(gid); errors.Is(infoErr, aria2.ErrNotFound) {
+		_, infoErr := m.session.Info(gid)
+		if errors.Is(infoErr, aria2.ErrNotFound) {
 			return m.Restart(gid)
 		}
 		return err
 	}
-	if info, err := m.session.Info(gid); err == nil {
+	info, err := m.session.Info(gid)
+	if err == nil {
 		m.upsert(gid, info)
 	}
 	return nil
@@ -240,7 +249,8 @@ func (m *manager) Restart(gid aria2.GID) error {
 	}
 
 	if len(rec.URIs) > 0 {
-		if err := m.removeIfActive(gid); err != nil {
+		err = m.removeIfActive(gid)
+		if err != nil {
 			return err
 		}
 	}
@@ -259,7 +269,8 @@ func (m *manager) Restart(gid aria2.GID) error {
 
 // Remove stops and removes a download from the session and tracked list.
 func (m *manager) Remove(gid aria2.GID, force bool) error {
-	if err := m.session.Remove(gid, force); err != nil && !errors.Is(err, aria2.ErrNotFound) {
+	err := m.session.Remove(gid, force)
+	if err != nil && !errors.Is(err, aria2.ErrNotFound) {
 		return err
 	}
 	m.remove(gid)
@@ -281,7 +292,8 @@ func (m *manager) Close() error {
 		m.cancel()
 		m.wg.Wait()
 		if m.session != nil {
-			if _, err := m.session.Close(); err != nil && !errors.Is(err, aria2.ErrClosed) {
+			_, err := m.session.Close()
+			if err != nil && !errors.Is(err, aria2.ErrClosed) {
 				m.closeErr = err
 			}
 		}
@@ -476,7 +488,8 @@ func (m *manager) removeIfActive(gid aria2.GID) error {
 	if info.Status != aria2.StatusActive && info.Status != aria2.StatusWaiting && info.Status != aria2.StatusPaused {
 		return nil
 	}
-	if err := m.session.Remove(gid, true); err != nil && !errors.Is(err, aria2.ErrNotFound) {
+	err = m.session.Remove(gid, true)
+	if err != nil && !errors.Is(err, aria2.ErrNotFound) {
 		return err
 	}
 	return nil
@@ -519,7 +532,8 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 		slog.Warn("unfinished download has no URIs; marking as error", "id", rec.ID, "gid", rec.GID)
 		rec.Status = aria2.StatusError
 		rec.UpdatedAt = time.Now().UTC()
-		if err := m.store.Update(ctx, &rec); err != nil {
+		err := m.store.Update(ctx, &rec)
+		if err != nil {
 			slog.Warn("failed to mark empty-URI download as error", "id", rec.ID, "error", err)
 		}
 		return rec, ErrEmptyURI
@@ -531,7 +545,8 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 		slog.Error("failed to restart unfinished download", "id", rec.ID, "gid", rec.GID, "error", err)
 		rec.Status = aria2.StatusError
 		rec.UpdatedAt = time.Now().UTC()
-		if updateErr := m.store.Update(ctx, &rec); updateErr != nil {
+		updateErr := m.store.Update(ctx, &rec)
+		if updateErr != nil {
 			slog.Warn("failed to update failed restart record", "id", rec.ID, "error", updateErr)
 		}
 		return rec, err
@@ -539,7 +554,8 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 
 	oldGID := rec.GID
 	rec.GID = newGID
-	if info, infoErr := m.session.Info(newGID); infoErr == nil {
+	info, infoErr := m.session.Info(newGID)
+	if infoErr == nil {
 		if info.DisplayName != "" {
 			rec.DisplayName = info.DisplayName
 		}
@@ -554,7 +570,8 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 	}
 	rec.UpdatedAt = time.Now().UTC()
 
-	if err := m.store.Update(ctx, &rec); err != nil {
+	err = m.store.Update(ctx, &rec)
+	if err != nil {
 		slog.Warn("failed to persist restarted download record", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "error", err)
 		return rec, err
 	}
@@ -608,7 +625,8 @@ func (m *manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, i
 		rec.NumFiles = info.NumFiles
 	}
 
-	if err := m.store.Create(m.persistContext(), &rec); err != nil {
+	err := m.store.Create(m.persistContext(), &rec)
+	if err != nil {
 		slog.Warn("failed to persist new download", "gid", gid, "error", err)
 	}
 }

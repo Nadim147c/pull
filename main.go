@@ -22,7 +22,8 @@ import (
 func run() error {
 	slog.SetLogLoggerLevel(slog.LevelDebug)
 
-	if err := config.Config.Load(); err != nil {
+	err := config.Config.Load()
+	if err != nil {
 		return err
 	}
 	database, err := db.Open(context.Background(), db.DefaultPath())
@@ -30,7 +31,8 @@ func run() error {
 		return err
 	}
 	defer func() {
-		if closeErr := database.Close(); closeErr != nil {
+		closeErr := database.Close()
+		if closeErr != nil {
 			slog.Error("failed to close database", "error", closeErr)
 		}
 	}()
@@ -50,10 +52,12 @@ func run() error {
 		return err
 	}
 	defer func() {
-		if closeErr := mgr.Close(); closeErr != nil {
+		closeErr := mgr.Close()
+		if closeErr != nil {
 			slog.Error("failed to close download manager", "error", closeErr)
 		}
-		if deinitErr := aria2.Deinit(); deinitErr != nil {
+		deinitErr := aria2.Deinit()
+		if deinitErr != nil {
 			slog.Error("failed to deinit aria2", "error", deinitErr)
 		}
 	}()
@@ -76,7 +80,8 @@ func run() error {
 	})
 
 	mygo.App.OnQuit(func() {
-		if closeErr := mgr.Close(); closeErr != nil {
+		closeErr := mgr.Close()
+		if closeErr != nil {
 			slog.Error("failed to close download manager", "error", closeErr)
 		}
 		application.Close()
@@ -86,7 +91,8 @@ func run() error {
 }
 
 func main() {
-	if err := run(); err != nil {
+	err := run()
+	if err != nil {
 		slog.Error("application exited with error", "error", err)
 		os.Exit(1)
 	}

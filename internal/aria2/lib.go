@@ -64,7 +64,8 @@ func Init() error {
 		return nil
 	}
 	if !global.bound {
-		if err := a2w.Bind(&api); err != nil {
+		err := a2w.Bind(&api)
+		if err != nil {
 			return err
 		}
 	}

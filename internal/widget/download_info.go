@@ -123,7 +123,8 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 
 func toggleDownload(c *ui.Context, mgr downloader.Manager, e downloader.Entry) {
 	if e.Status == aria2.StatusActive {
-		if err := mgr.Pause(e.GID, false); err != nil {
+		err := mgr.Pause(e.GID, false)
+		if err != nil {
 			c.Toast("failed to pause " + e.GID.String())
 			slog.Error("failed to pause download", "gid", e.GID, "error", err)
 			return
@@ -132,7 +133,8 @@ func toggleDownload(c *ui.Context, mgr downloader.Manager, e downloader.Entry) {
 		return
 	}
 
-	if err := mgr.Unpause(e.GID); err != nil {
+	err := mgr.Unpause(e.GID)
+	if err != nil {
 		c.Toast("failed to unpause " + e.GID.String())
 		slog.Error("failed to unpause download", "gid", e.GID, "error", err)
 		return
@@ -141,7 +143,8 @@ func toggleDownload(c *ui.Context, mgr downloader.Manager, e downloader.Entry) {
 }
 
 func restartDownload(c *ui.Context, mgr downloader.Manager, gid aria2.GID) {
-	if err := mgr.Restart(gid); err != nil {
+	err := mgr.Restart(gid)
+	if err != nil {
 		c.Toast("failed to restart " + gid.String())
 		slog.Error("failed to restart download", "gid", gid, "error", err)
 		return

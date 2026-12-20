@@ -22,7 +22,8 @@ func (g GID) IsNull() bool { return g == 0 }
 // ParseGID converts the hex form back to a GID (hexToGid).
 func ParseGID(s string) (GID, error) {
 	if len(s) == 16 {
-		if v, err := strconv.ParseUint(s, 16, 64); err == nil && v != 0 {
+		v, err := strconv.ParseUint(s, 16, 64)
+		if err == nil && v != 0 {
 			return GID(v), nil
 		}
 	}
