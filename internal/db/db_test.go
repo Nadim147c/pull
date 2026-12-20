@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+// Per-migration schema checks (tables, columns, defaults, data surviving a
+// rollback) live next to each migration in migrations/NNNNN_*_test.go. These
+// tests only cover Open, Migrate and Rollback themselves, and deliberately
+// don't mention any particular migration, so adding one never breaks them.
+
 func TestOpenMemoryAndMigrateIdempotent(t *testing.T) {
 	t.Parallel()
 
@@ -19,39 +24,34 @@ func TestOpenMemoryAndMigrateIdempotent(t *testing.T) {
 	if !tableExists(t, ctx, d, "downloads") {
 		t.Fatal("expected downloads table to exist after Open")
 	}
-	if !columnExists(t, ctx, d, "downloads", "display_name") {
-		t.Fatal("expected display_name column to exist after Open")
-	}
 	if !tableExists(t, ctx, d, "goose_db_version") {
 		t.Fatal("expected goose_db_version table to exist after Open")
+	}
+	latest := schemaVersion(t, ctx, d)
+	if latest == 0 {
+		t.Fatal("expected migrations to be applied after Open")
 	}
 
 	// Running Migrate again should be a no-op.
 	if err := d.Migrate(ctx); err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
+	if got := schemaVersion(t, ctx, d); got != latest {
+		t.Fatalf("version after second Migrate = %d, want %d", got, latest)
+	}
 
-	// Rollback should remove display_name column, and Migrate should restore it.
+	// Rollback steps back one version, and Migrate brings it forward again.
 	if err := d.Rollback(ctx); err != nil {
-		t.Fatalf("Rollback display_name: %v", err)
+		t.Fatalf("Rollback: %v", err)
 	}
-	if columnExists(t, ctx, d, "downloads", "display_name") {
-		t.Fatal("expected display_name column to be dropped after Rollback")
-	}
-	if err := d.Rollback(ctx); err != nil {
-		t.Fatalf("Rollback init: %v", err)
-	}
-	if tableExists(t, ctx, d, "downloads") {
-		t.Fatal("expected downloads table to be dropped after rolling back init")
+	if got := schemaVersion(t, ctx, d); got >= latest {
+		t.Fatalf("version after Rollback = %d, want < %d", got, latest)
 	}
 	if err := d.Migrate(ctx); err != nil {
 		t.Fatalf("re-Migrate: %v", err)
 	}
-	if !tableExists(t, ctx, d, "downloads") {
-		t.Fatal("expected downloads table to exist after re-Migrate")
-	}
-	if !columnExists(t, ctx, d, "downloads", "display_name") {
-		t.Fatal("expected display_name column to exist after re-Migrate")
+	if got := schemaVersion(t, ctx, d); got != latest {
+		t.Fatalf("version after re-Migrate = %d, want %d", got, latest)
 	}
 }
 
@@ -92,32 +92,13 @@ func tableExists(t *testing.T, ctx context.Context, d *Database, name string) bo
 	return count > 0
 }
 
-func columnExists(t *testing.T, ctx context.Context, d *Database, table, column string) bool {
+// schemaVersion returns the highest applied goose version (0 = nothing applied).
+// goose deletes a version's row when it is rolled back, so MAX is the current one.
+func schemaVersion(t *testing.T, ctx context.Context, d *Database) int64 {
 	t.Helper()
-	rows, err := d.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
-	if err != nil {
-		t.Fatalf("PRAGMA table_info(%s): %v", table, err)
+	var v int64
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version`).Scan(&v); err != nil {
+		t.Fatalf("read goose_db_version: %v", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			colType string
-			notNull int
-			dflt    any
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			t.Fatalf("scan table_info(%s): %v", table, err)
-		}
-		if name == column {
-			return true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate table_info(%s): %v", table, err)
-	}
-	return false
+	return v
 }
