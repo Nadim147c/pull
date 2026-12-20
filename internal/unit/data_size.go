@@ -73,7 +73,7 @@ const (
 
 // revive:enable exported
 
-// ParseSize parses a datasize to Size
+// ParseSize parses a datasize to Size.
 func ParseSize(s string) (DataSize, error) {
 	trimmed := strings.TrimSpace(s)
 	numEnd := strings.LastIndexFunc(trimmed, unicode.IsDigit) + 1
@@ -136,7 +136,7 @@ func (d DataSize) quotient(u DataSize) float64 {
 	return float64(abs) + float64(mod)/float64(u)
 }
 
-// Value returns the underlying int64 value
+// Value returns the underlying int64 value.
 func (d DataSize) Value() int64 {
 	return int64(d)
 }
@@ -220,24 +220,24 @@ func (d DataSize) Format(f fmt.State, verb rune) {
 	case 'm':
 		unit = d.bestUnit(DataFormatMetricBit)
 	case 'd':
-		fmt.Fprint(f, int64(d))
+		_, _ = fmt.Fprint(f, int64(d))
 		return
 	default:
-		fmt.Fprint(f, d.String())
+		_, _ = fmt.Fprint(f, d.String())
 		return
 	}
 
 	if fixed {
-		fmt.Fprint(f, d.FormatUnitString(unit, precision))
+		_, _ = fmt.Fprint(f, d.FormatUnitString(unit, precision))
 		return
 	}
 
 	if unit == "B" || unit == "b" {
-		fmt.Fprint(f, d.FormatUnitString(unit))
+		_, _ = fmt.Fprint(f, d.FormatUnitString(unit))
 		return
 	}
 
-	fmt.Fprint(f, d.FormatUnitString(unit, 2))
+	_, _ = fmt.Fprint(f, d.FormatUnitString(unit, 2))
 }
 
 // String returns the default string representation of the Size.

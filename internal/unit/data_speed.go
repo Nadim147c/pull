@@ -43,6 +43,9 @@ func NewSpeedE(amount DataSize, dur time.Duration) (DataSpeed, error) {
 	}
 
 	bytesPerSecond := (amount * DataSize(time.Second)) / DataSize(dur)
+	if bytesPerSecond < 0 {
+		return 0, fmt.Errorf("negative speed: %d", bytesPerSecond)
+	}
 	return DataSpeed(bytesPerSecond), nil
 }
 
@@ -55,7 +58,7 @@ var timeTable = map[string]time.Duration{
 	"h":  time.Hour,
 }
 
-// ParseSpeed parses a dataspeed to Speed
+// ParseSpeed parses a dataspeed to Speed.
 func ParseSpeed(s string) (DataSpeed, error) {
 	trimmed := strings.TrimSpace(s)
 	perIndex := strings.LastIndexAny(trimmed, "p/")
@@ -76,8 +79,12 @@ func ParseSpeed(s string) (DataSpeed, error) {
 	return NewSpeedE(size, dur)
 }
 
-// Size returns the speed as a Size (bytes per second)
+// Size returns the speed as a Size (bytes per second).
+// Values exceeding math.MaxInt64 are clamped to math.MaxInt64.
 func (s DataSpeed) Size() DataSize {
+	if s > math.MaxInt64 {
+		return math.MaxInt64
+	}
 	return DataSize(s)
 }
 
@@ -109,7 +116,7 @@ func (s DataSpeed) FormatUnitString(unit string, precision ...int) string {
 //   - %s for a string representation similar to %B but ignoring precision
 func (s DataSpeed) Format(f fmt.State, verb rune) {
 	s.Size().Format(f, verb)
-	fmt.Fprint(f, "/s")
+	_, _ = fmt.Fprint(f, "/s")
 }
 
 // String returns the default string representation of the Speed.
@@ -120,12 +127,12 @@ func (s DataSpeed) String() string {
 	return s.Size().String() + "/s"
 }
 
-// BytesPerSecond returns the speed in bytes per second as a uint64
+// BytesPerSecond returns the speed in bytes per second as a uint64.
 func (s DataSpeed) BytesPerSecond() uint64 {
 	return uint64(s)
 }
 
-// KilobitsPerSecond returns the speed in kilobits per second (metric)
+// KilobitsPerSecond returns the speed in kilobits per second (metric).
 func (s DataSpeed) KilobitsPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -134,7 +141,7 @@ func (s DataSpeed) KilobitsPerSecond() float64 {
 	return float64(size) / float64(Kb)
 }
 
-// MegabitsPerSecond returns the speed in megabits per second (metric)
+// MegabitsPerSecond returns the speed in megabits per second (metric).
 func (s DataSpeed) MegabitsPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -143,7 +150,7 @@ func (s DataSpeed) MegabitsPerSecond() float64 {
 	return float64(size) / float64(Mb)
 }
 
-// KilobytesPerSecond returns the speed in kilobytes per second (metric)
+// KilobytesPerSecond returns the speed in kilobytes per second (metric).
 func (s DataSpeed) KilobytesPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -152,7 +159,7 @@ func (s DataSpeed) KilobytesPerSecond() float64 {
 	return float64(size) / float64(KB)
 }
 
-// MegabytesPerSecond returns the speed in megabytes per second (metric)
+// MegabytesPerSecond returns the speed in megabytes per second (metric).
 func (s DataSpeed) MegabytesPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -161,7 +168,7 @@ func (s DataSpeed) MegabytesPerSecond() float64 {
 	return float64(size) / float64(MB)
 }
 
-// KibibitsPerSecond returns the speed in kibibits per second (binary)
+// KibibitsPerSecond returns the speed in kibibits per second (binary).
 func (s DataSpeed) KibibitsPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -170,7 +177,7 @@ func (s DataSpeed) KibibitsPerSecond() float64 {
 	return float64(size) / float64(Kib)
 }
 
-// MebibitsPerSecond returns the speed in mebibits per second (binary)
+// MebibitsPerSecond returns the speed in mebibits per second (binary).
 func (s DataSpeed) MebibitsPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -179,7 +186,7 @@ func (s DataSpeed) MebibitsPerSecond() float64 {
 	return float64(size) / float64(Mib)
 }
 
-// KibibytesPerSecond returns the speed in kibibytes per second (binary)
+// KibibytesPerSecond returns the speed in kibibytes per second (binary).
 func (s DataSpeed) KibibytesPerSecond() float64 {
 	if s == 0 {
 		return 0
@@ -188,7 +195,7 @@ func (s DataSpeed) KibibytesPerSecond() float64 {
 	return float64(size) / float64(KiB)
 }
 
-// MebibytesPerSecond returns the speed in mebibytes per second (binary)
+// MebibytesPerSecond returns the speed in mebibytes per second (binary).
 func (s DataSpeed) MebibytesPerSecond() float64 {
 	if s == 0 {
 		return 0
