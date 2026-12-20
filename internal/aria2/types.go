@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"pull/internal/unit"
@@ -39,7 +40,7 @@ type Options [][2]string
 func getOptions(m map[string]string) Options {
 	opts := make(Options, 0, len(m))
 	for k, v := range m {
-		opts = append(opts, [2]string{k, v})
+		opts = append(opts, [2]string{strings.TrimPrefix(k, "aria2/"), v})
 	}
 	return opts
 }
