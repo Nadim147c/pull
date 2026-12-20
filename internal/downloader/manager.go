@@ -22,6 +22,9 @@ import (
 // ErrEmptyURI is returned when AddURI is called without a non-empty URI.
 var ErrEmptyURI = errors.New("downloader: empty URI")
 
+// ErrStoreUnavailable is returned when an operation requires a configured store.
+var ErrStoreUnavailable = errors.New("downloader: store unavailable")
+
 // Entry holds the tracked state and scalar metadata of a download.
 type Entry struct {
 	GID             aria2.GID
@@ -198,14 +201,49 @@ func (m *Manager) Pause(gid aria2.GID, force bool) error {
 }
 
 // Unpause resumes a paused download and updates its tracked state.
+// If the download is not present in the aria2 session, it restarts from the store.
 func (m *Manager) Unpause(gid aria2.GID) error {
 	if err := m.session.Unpause(gid); err != nil {
+		if errors.Is(err, aria2.ErrNotFound) {
+			return m.Restart(gid)
+		}
+		if _, infoErr := m.session.Info(gid); errors.Is(infoErr, aria2.ErrNotFound) {
+			return m.Restart(gid)
+		}
 		return err
 	}
 	if info, err := m.session.Info(gid); err == nil {
 		m.upsert(gid, info)
 	}
 	return nil
+}
+
+// Restart restarts a download from its persisted record and updates its tracked state.
+func (m *Manager) Restart(gid aria2.GID) error {
+	if m.store == nil {
+		return ErrStoreUnavailable
+	}
+	rec, err := m.store.GetByGID(m.ctx, gid)
+	if err != nil {
+		return err
+	}
+
+	if len(rec.URIs) > 0 {
+		if err := m.removeIfActive(gid); err != nil {
+			return err
+		}
+	}
+
+	var prevSeq uint64
+	m.mu.Lock()
+	if old, ok := m.entries[gid]; ok {
+		prevSeq = old.Seq
+	}
+	m.mu.Unlock()
+
+	updated, restartErr := m.restartRecord(m.ctx, rec)
+	m.replaceEntry(gid, updated, prevSeq)
+	return restartErr
 }
 
 // Remove stops and removes a download from the session and tracked list.
@@ -401,7 +439,11 @@ func (m *Manager) restoreHistory(ctx context.Context) error {
 		}
 
 		if rec.Status == aria2.StatusActive || rec.Status == aria2.StatusWaiting {
-			rec = m.restartRecord(ctx, rec)
+			var restartErr error
+			rec, restartErr = m.restartRecord(ctx, rec)
+			if restartErr != nil {
+				slog.Warn("failed to restore unfinished download", "id", rec.ID, "gid", rec.GID, "error", restartErr)
+			}
 		}
 
 		m.mu.Lock()
@@ -412,7 +454,56 @@ func (m *Manager) restoreHistory(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) restartRecord(ctx context.Context, rec model.Download) model.Download {
+func (m *Manager) removeIfActive(gid aria2.GID) error {
+	info, err := m.session.Info(gid)
+	if errors.Is(err, aria2.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Status != aria2.StatusActive && info.Status != aria2.StatusWaiting && info.Status != aria2.StatusPaused {
+		return nil
+	}
+	if err := m.session.Remove(gid, true); err != nil && !errors.Is(err, aria2.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) replaceEntry(oldGID aria2.GID, rec model.Download, prevSeq uint64) {
+	m.mu.Lock()
+	seq := prevSeq
+	if seq == 0 {
+		if old, exists := m.entries[oldGID]; exists {
+			seq = old.Seq
+		} else if existing, exists := m.entries[rec.GID]; exists {
+			seq = existing.Seq
+		} else {
+			m.nextSeq++
+			seq = m.nextSeq
+		}
+	}
+	if oldGID != rec.GID {
+		delete(m.entries, oldGID)
+	}
+	if existing, exists := m.entries[rec.GID]; exists && oldGID != rec.GID {
+		// Preserve fresher live fields if an event already arrived for the new GID.
+		existing.Seq = seq
+		m.entries[rec.GID] = existing
+	} else {
+		m.entries[rec.GID] = entryFromRecord(rec, seq)
+	}
+	snapshot := m.snapshotLocked()
+	onChange := m.onChange
+	m.mu.Unlock()
+
+	if onChange != nil {
+		onChange(snapshot)
+	}
+}
+
+func (m *Manager) restartRecord(ctx context.Context, rec model.Download) (model.Download, error) {
 	if len(rec.URIs) == 0 {
 		slog.Warn("unfinished download has no URIs; marking as error", "id", rec.ID, "gid", rec.GID)
 		rec.Status = aria2.StatusError
@@ -420,9 +511,10 @@ func (m *Manager) restartRecord(ctx context.Context, rec model.Download) model.D
 		if err := m.store.Update(ctx, &rec); err != nil {
 			slog.Warn("failed to mark empty-URI download as error", "id", rec.ID, "error", err)
 		}
-		return rec
+		return rec, ErrEmptyURI
 	}
 
+	slog.Debug("adding the url to the session", "id", rec.ID, "gid", rec.GID)
 	newGID, err := m.session.AddURI(rec.URIs, ensureContinueOption(rec.Options))
 	if err != nil {
 		slog.Error("failed to restart unfinished download", "id", rec.ID, "gid", rec.GID, "error", err)
@@ -431,7 +523,7 @@ func (m *Manager) restartRecord(ctx context.Context, rec model.Download) model.D
 		if updateErr := m.store.Update(ctx, &rec); updateErr != nil {
 			slog.Warn("failed to update failed restart record", "id", rec.ID, "error", updateErr)
 		}
-		return rec
+		return rec, err
 	}
 
 	oldGID := rec.GID
@@ -453,10 +545,10 @@ func (m *Manager) restartRecord(ctx context.Context, rec model.Download) model.D
 
 	if err := m.store.Update(ctx, &rec); err != nil {
 		slog.Warn("failed to persist restarted download record", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "error", err)
-	} else {
-		slog.Info("restarted unfinished download", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "status", rec.Status)
+		return rec, err
 	}
-	return rec
+	slog.Info("restarted unfinished download", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "status", rec.Status)
+	return rec, nil
 }
 
 func (m *Manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, info aria2.DownloadInfo, hasInfo bool) {

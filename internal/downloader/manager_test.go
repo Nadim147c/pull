@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -317,13 +318,24 @@ func TestManagerIntegration(t *testing.T) {
 	}
 
 	restartedDone := make(chan struct{}, 1)
+	unpausedDone := make(chan struct{}, 1)
 	mgr2, err := New(ctx, Config{
 		Aria2Options: aria2Opts,
 		PollInterval: 100 * time.Millisecond,
 		Store:        store,
 		OnChange: func(entries []Entry) {
 			for _, e := range entries {
-				if e.GID != gid && e.GID != pausedRec.GID && e.Status == aria2.StatusComplete {
+				if e.Status != aria2.StatusComplete {
+					continue
+				}
+				if e.DisplayName == "paused.bin" {
+					select {
+					case unpausedDone <- struct{}{}:
+					default:
+					}
+					continue
+				}
+				if e.GID != gid && e.GID != pausedRec.GID {
 					select {
 					case restartedDone <- struct{}{}:
 					default:
@@ -367,5 +379,60 @@ func TestManagerIntegration(t *testing.T) {
 	}
 	if snap[2].GID != pausedRec.GID || snap[2].Status != aria2.StatusPaused {
 		t.Fatalf("snap[2] = %+v, want paused GID %v", snap[2], pausedRec.GID)
+	}
+
+	// Unpause on a download not present in the aria2 session should restart it.
+	if unpauseErr := mgr2.Unpause(pausedRec.GID); unpauseErr != nil {
+		t.Fatalf("Unpause missing download: %v", unpauseErr)
+	}
+	select {
+	case <-unpausedDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for unpaused missing download completion")
+	}
+	unpaused, err := store.GetByID(ctx, pausedRec.ID)
+	if err != nil {
+		t.Fatalf("GetByID unpaused download: %v", err)
+	}
+	if unpaused.GID == pausedRec.GID || unpaused.Status != aria2.StatusComplete {
+		t.Fatalf("unpaused record = %+v, want new GID and complete status", unpaused)
+	}
+
+	// Restart should return an error when record does not exist or has no URIs.
+	if restartErr := mgr2.Restart(0xdeadbeef00009999); !errors.Is(restartErr, sql.ErrNoRows) {
+		t.Fatalf("Restart unknown GID error = %v, want sql.ErrNoRows", restartErr)
+	}
+	emptyURIRec := model.Download{
+		GID:    0xdeadbeef00000004,
+		Status: aria2.StatusPaused,
+	}
+	if createErr := store.Create(ctx, &emptyURIRec); createErr != nil {
+		t.Fatalf("store.Create(emptyURI): %v", createErr)
+	}
+	if restartErr := mgr2.Restart(emptyURIRec.GID); !errors.Is(restartErr, ErrEmptyURI) {
+		t.Fatalf("Restart empty URI error = %v, want ErrEmptyURI", restartErr)
+	}
+	failedRec, err := store.GetByID(ctx, emptyURIRec.ID)
+	if err != nil {
+		t.Fatalf("GetByID failed restart download: %v", err)
+	}
+	if failedRec.Status != aria2.StatusError {
+		t.Fatalf("failed restart status = %v, want error", failedRec.Status)
+	}
+
+	// Restart on an existing download replaces its GID while preserving list order.
+	if restartErr := mgr2.Restart(restarted.GID); restartErr != nil {
+		t.Fatalf("Restart existing download: %v", restartErr)
+	}
+	restartedAgain, err := store.GetByID(ctx, unfinishedRec.ID)
+	if err != nil {
+		t.Fatalf("GetByID restartedAgain: %v", err)
+	}
+	if restartedAgain.GID == restarted.GID {
+		t.Fatalf("expected Restart to assign a new GID, still %v", restartedAgain.GID)
+	}
+	snapAfterRestart := mgr2.Snapshot()
+	if len(snapAfterRestart) < 2 || snapAfterRestart[1].GID != restartedAgain.GID {
+		t.Fatalf("expected restarted entry at index 1 with GID %v, got %+v", restartedAgain.GID, snapAfterRestart)
 	}
 }
