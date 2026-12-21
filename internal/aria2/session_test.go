@@ -43,8 +43,15 @@ func torrent(name string, data []byte) []byte {
 		h := sha1.Sum(data[i:min(i+piece, len(data))])
 		hashes = append(hashes, h[:]...)
 	}
-	b := fmt.Appendf(nil, "d7:comment5:hello4:infod6:lengthi%de4:name%d:%s12:piece lengthi%de6:pieces%d:",
-		len(data), len(name), name, piece, len(hashes))
+	b := fmt.Appendf(
+		nil,
+		"d7:comment5:hello4:infod6:lengthi%de4:name%d:%s12:piece lengthi%de6:pieces%d:",
+		len(data),
+		len(name),
+		name,
+		piece,
+		len(hashes),
+	)
 	return append(append(b, hashes...), "ee"...)
 }
 
@@ -105,7 +112,9 @@ func TestBinding(t *testing.T) {
 	wait(g, aria2.EventComplete)
 	verify("http.bin")
 	info := must(s.Info(g))(t)
-	if info.Status != aria2.StatusComplete || info.CompletedLength != unit.DataSize(len(data)) || info.Dir != dir || info.DisplayName != "http.bin" {
+	if info.Status != aria2.StatusComplete || info.CompletedLength != unit.DataSize(len(data)) ||
+		info.Dir != dir ||
+		info.DisplayName != "http.bin" {
 		t.Fatalf("info: %+v", info)
 	}
 
@@ -208,8 +217,11 @@ func TestBinding(t *testing.T) {
 
 	// Metalink
 	mf := filepath.Join(dir, "m.meta4")
-	check(t, os.WriteFile(mf, fmt.Appendf(nil,
-		`<?xml version="1.0"?><metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="ml.bin"><url>%s</url></file></metalink>`, url), 0o600))
+	check(t, os.WriteFile(mf, fmt.Appendf(
+		nil,
+		`<?xml version="1.0"?><metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="ml.bin"><url>%s</url></file></metalink>`,
+		url,
+	), 0o600))
 	ids := must(s.AddMetalink(mf, nil))(t)
 	if len(ids) != 1 {
 		t.Fatal("metalink gids", ids)

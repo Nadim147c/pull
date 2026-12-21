@@ -1,0 +1,3 @@
+internal/icons/*.svg linguist-generated=true
+internal/icons/*.svg -diff
+internal/icons/*.svg export-ignore

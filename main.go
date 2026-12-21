@@ -13,6 +13,7 @@ import (
 	"pull/internal/db"
 	"pull/internal/downloader"
 	"pull/internal/model"
+	"pull/internal/theme"
 
 	"github.com/adrg/xdg"
 	"github.com/egoist/mygo"
@@ -63,23 +64,32 @@ func run() error {
 	}()
 
 	application := app.New(mgr)
+	stopThemeUpdate := mygo.Theme.OnUpdated(func() {
+		p := mygo.Theme.Preferences()
+		theme.Generate(p.Accent, mygo.Theme.IsDark())
+	})
 
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{ //nolint:exhaustruct_v5 // WindowOptions has many optional platform fields.
-			Title:     "Pull Download Manager",
-			Width:     560,
-			Height:    400,
-			MinWidth:  320,
-			MinHeight: 280,
-			// Opens where the user left it last time.
-			StateKey: "main",
-			// The window shows the interface MyGo draws, not a web page.
-			Content: ui.View(application.View),
-		})
+		p := mygo.Theme.Preferences()
+		theme.Generate(p.Accent, mygo.Theme.IsDark())
+		win := mygo.NewWindow(
+			mygo.WindowOptions{ //nolint:exhaustruct_v5 // WindowOptions has many optional platform fields.
+				Title:     "Pull Download Manager",
+				Width:     560,
+				Height:    400,
+				MinWidth:  320,
+				MinHeight: 280,
+				// Opens where the user left it last time.
+				StateKey: "main",
+				// The window shows the interface MyGo draws, not a web page.
+				Content: ui.View(application.View),
+			},
+		)
 		application.BindWindow(win)
 	})
 
 	mygo.App.OnQuit(func() {
+		stopThemeUpdate()
 		closeErr := mgr.Close()
 		if closeErr != nil {
 			slog.Error("failed to close download manager", "error", closeErr)

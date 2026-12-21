@@ -5,7 +5,9 @@ import "testing"
 func init() {
 	migrationTests.Add(func(t *testing.T, m *Env) {
 		// A row written under the previous schema must survive the migration.
-		m.Exec(`INSERT INTO downloads (gid, status, created_at, updated_at) VALUES ('old', 'complete', 1, 2)`)
+		m.Exec(
+			`INSERT INTO downloads (gid, status, created_at, updated_at) VALUES ('old', 'complete', 1, 2)`,
+		)
 		if m.HasColumn("downloads", "display_name") {
 			t.Fatal("display_name should not exist before Up")
 		}
@@ -15,7 +17,10 @@ func init() {
 		if !m.HasColumn("downloads", "display_name") {
 			t.Fatal("expected display_name after Up")
 		}
-		if got := Value[string](m, `SELECT display_name FROM downloads WHERE gid = 'old'`); got != "" {
+		if got := Value[string](
+			m,
+			`SELECT display_name FROM downloads WHERE gid = 'old'`,
+		); got != "" {
 			t.Errorf("existing row display_name = %q, want empty default", got)
 		}
 		m.Exec(`UPDATE downloads SET display_name = 'My file' WHERE gid = 'old'`)

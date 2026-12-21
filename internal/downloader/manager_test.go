@@ -153,13 +153,25 @@ func TestMergeEntryDisplayName(t *testing.T) {
 
 	// Empty next name preserves existing name.
 	existing := Entry{GID: 1, Seq: 1, DisplayName: "file.zip", Status: aria2.StatusActive}
-	got := mergeEntry(existing, true, 1, 1, aria2.DownloadInfo{Status: aria2.StatusActive, DisplayName: ""})
+	got := mergeEntry(
+		existing,
+		true,
+		1,
+		1,
+		aria2.DownloadInfo{Status: aria2.StatusActive, DisplayName: ""},
+	)
 	if got.DisplayName != "file.zip" {
 		t.Fatalf("empty next name: got %q, want %q", got.DisplayName, "file.zip")
 	}
 
 	// HTTP download updates display name when Content-Disposition arrives.
-	got = mergeEntry(existing, true, 1, 1, aria2.DownloadInfo{Status: aria2.StatusActive, DisplayName: "from-header.zip"})
+	got = mergeEntry(
+		existing,
+		true,
+		1,
+		1,
+		aria2.DownloadInfo{Status: aria2.StatusActive, DisplayName: "from-header.zip"},
+	)
 	if got.DisplayName != "from-header.zip" {
 		t.Fatalf("updated HTTP name: got %q, want %q", got.DisplayName, "from-header.zip")
 	}
@@ -369,13 +381,27 @@ func TestManagerIntegration(t *testing.T) {
 
 	snap := mgr2.Snapshot()
 	if len(snap) != 3 {
-		t.Fatalf("second manager Snapshot len = %d, want 3 (completed + restarted + paused): %+v", len(snap), snap)
+		t.Fatalf(
+			"second manager Snapshot len = %d, want 3 (completed + restarted + paused): %+v",
+			len(snap),
+			snap,
+		)
 	}
-	if snap[0].GID != gid || snap[0].Status != aria2.StatusComplete || snap[0].DisplayName != "payload.bin" {
-		t.Fatalf("snap[0] = %+v, want completed original GID %v with display name payload.bin", snap[0], gid)
+	if snap[0].GID != gid || snap[0].Status != aria2.StatusComplete ||
+		snap[0].DisplayName != "payload.bin" {
+		t.Fatalf(
+			"snap[0] = %+v, want completed original GID %v with display name payload.bin",
+			snap[0],
+			gid,
+		)
 	}
-	if snap[1].GID != restarted.GID || snap[1].Status != aria2.StatusComplete || snap[1].DisplayName != "restarted.bin" {
-		t.Fatalf("snap[1] = %+v, want completed restarted GID %v with display name restarted.bin", snap[1], restarted.GID)
+	if snap[1].GID != restarted.GID || snap[1].Status != aria2.StatusComplete ||
+		snap[1].DisplayName != "restarted.bin" {
+		t.Fatalf(
+			"snap[1] = %+v, want completed restarted GID %v with display name restarted.bin",
+			snap[1],
+			restarted.GID,
+		)
 	}
 	if snap[2].GID != pausedRec.GID || snap[2].Status != aria2.StatusPaused {
 		t.Fatalf("snap[2] = %+v, want paused GID %v", snap[2], pausedRec.GID)
@@ -433,6 +459,10 @@ func TestManagerIntegration(t *testing.T) {
 	}
 	snapAfterRestart := mgr2.Snapshot()
 	if len(snapAfterRestart) < 2 || snapAfterRestart[1].GID != restartedAgain.GID {
-		t.Fatalf("expected restarted entry at index 1 with GID %v, got %+v", restartedAgain.GID, snapAfterRestart)
+		t.Fatalf(
+			"expected restarted entry at index 1 with GID %v, got %+v",
+			restartedAgain.GID,
+			snapAfterRestart,
+		)
 	}
 }

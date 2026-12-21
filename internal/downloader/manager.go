@@ -475,7 +475,15 @@ func (m *manager) restoreHistory(ctx context.Context) error {
 			var restartErr error
 			rec, restartErr = m.restartRecord(ctx, rec)
 			if restartErr != nil {
-				slog.Warn("failed to restore unfinished download", "id", rec.ID, "gid", rec.GID, "error", restartErr)
+				slog.Warn(
+					"failed to restore unfinished download",
+					"id",
+					rec.ID,
+					"gid",
+					rec.GID,
+					"error",
+					restartErr,
+				)
 			}
 		}
 
@@ -495,7 +503,8 @@ func (m *manager) removeIfActive(gid aria2.GID) error {
 	if err != nil {
 		return err
 	}
-	if info.Status != aria2.StatusActive && info.Status != aria2.StatusWaiting && info.Status != aria2.StatusPaused {
+	if info.Status != aria2.StatusActive && info.Status != aria2.StatusWaiting &&
+		info.Status != aria2.StatusPaused {
 		return nil
 	}
 	err = m.session.Remove(gid, true)
@@ -552,7 +561,15 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 	slog.Debug("adding the url to the session", "id", rec.ID, "gid", rec.GID)
 	newGID, err := m.session.AddURI(rec.URIs, ensureContinueOption(aria2.Options(rec.Options)))
 	if err != nil {
-		slog.Error("failed to restart unfinished download", "id", rec.ID, "gid", rec.GID, "error", err)
+		slog.Error(
+			"failed to restart unfinished download",
+			"id",
+			rec.ID,
+			"gid",
+			rec.GID,
+			"error",
+			err,
+		)
 		rec.Status = aria2.StatusError
 		rec.UpdatedAt = time.Now().UTC()
 		updateErr := m.store.Update(ctx, &rec)
@@ -583,14 +600,40 @@ func (m *manager) restartRecord(ctx context.Context, rec model.Download) (model.
 
 	err = m.store.Update(ctx, &rec)
 	if err != nil {
-		slog.Warn("failed to persist restarted download record", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "error", err)
+		slog.Warn(
+			"failed to persist restarted download record",
+			"id",
+			rec.ID,
+			"old_gid",
+			oldGID,
+			"new_gid",
+			newGID,
+			"error",
+			err,
+		)
 		return rec, err
 	}
-	slog.Info("restarted unfinished download", "id", rec.ID, "old_gid", oldGID, "new_gid", newGID, "status", rec.Status)
+	slog.Info(
+		"restarted unfinished download",
+		"id",
+		rec.ID,
+		"old_gid",
+		oldGID,
+		"new_gid",
+		newGID,
+		"status",
+		rec.Status,
+	)
 	return rec, nil
 }
 
-func (m *manager) persistNew(gid aria2.GID, uris []string, opts aria2.Options, info aria2.DownloadInfo, hasInfo bool) {
+func (m *manager) persistNew(
+	gid aria2.GID,
+	uris []string,
+	opts aria2.Options,
+	info aria2.DownloadInfo,
+	hasInfo bool,
+) {
 	if m.store == nil {
 		return
 	}
@@ -685,12 +728,19 @@ func (m *manager) persistContext() context.Context {
 	return context.Background()
 }
 
-func mergeEntry(existing Entry, exists bool, gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
+func mergeEntry(
+	existing Entry,
+	exists bool,
+	gid aria2.GID,
+	seq uint64,
+	info aria2.DownloadInfo,
+) Entry {
 	next := EntryFromInfo(gid, seq, info)
 	if exists && existing.DisplayName != "" {
 		// Preserve the last known name if aria2 returns an empty name, or if a
 		// torrent stops and BtMetaInfo().name is no longer available.
-		stopped := info.Status == aria2.StatusComplete || info.Status == aria2.StatusError || info.Status == aria2.StatusRemoved
+		stopped := info.Status == aria2.StatusComplete || info.Status == aria2.StatusError ||
+			info.Status == aria2.StatusRemoved
 		if next.DisplayName == "" || (len(info.InfoHash) > 0 && stopped) {
 			next.DisplayName = existing.DisplayName
 		}

@@ -1,94 +1,101 @@
 package widget
 
 import (
+	_ "embed"
+	"image/color"
 	"log/slog"
 	"strings"
 
 	"pull/internal/aria2"
 	"pull/internal/downloader"
+	"pull/internal/icons"
 	"pull/internal/mathops"
+	"pull/internal/theme"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var (
-	downloadRowStyle = s.Of(
-		s.Width(s.Fill),
-		s.Padding(8, 10),
-		s.Radius(6),
-		s.Background(s.Palette.Surface),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border),
-		s.Gap(10),
-		s.Align(s.Center),
-	)
-	downloadActionButtonStyle = s.Of(
-		s.Width(32),
-		s.Height(32),
-		s.Padding(0),
-		s.NoShrink(true),
-	)
-	downloadHeroColumnStyle = s.Of(
-		s.Grow(1),
-		s.MinWidth(0),
-		s.Gap(2),
-	)
-	downloadNameStyle = s.Of(
-		s.FontWeight(s.Medium),
-		s.MaxLines(1),
-	)
-	downloadIDStyle = s.Of(
-		s.TextColor(s.Palette.TextMuted),
-		s.FontSize(12),
-		s.MaxLines(1),
-	)
-	outPathStyle = s.Of(
-		s.TextColor(s.Palette.TextMuted),
-		s.FontSize(12),
-		s.MaxLines(1),
-	)
-	downloadStatusStyle = s.Of(
-		s.TextColor(s.Palette.TextMuted),
-		s.NoShrink(true),
-		s.NoWrap(true),
-		s.MaxLines(1),
-	)
-	downloadProgressColumnStyle = s.Of(
-		s.Width(200),
-		s.Gap(5),
-	)
-	downloadProgressRowStyle = s.Of(
-		s.NoShrink(true),
-		s.Gap(2),
-		s.Align(s.Center),
-	)
-	downloadSizeTextStyle = s.Of(
-		s.NoWrap(true),
-		s.MaxLines(1),
-	)
-	downloadCompletedStyle = s.Of(
-		downloadSizeTextStyle,
-		s.TextColor(s.Palette.Success),
-		s.FontSize(12),
-	)
-	downloadTotalStyle = s.Of(
-		downloadSizeTextStyle,
-		s.TextColor(s.Palette.TextMuted),
-		s.FontSize(12),
-	)
-	downloadSpeedStyle = s.Of(
-		s.NoShrink(true),
-		s.NoWrap(true),
-		s.MaxLines(1),
-		s.FontSize(12),
-	)
-)
-
 // DownloadRow renders a reactive download row backed by a ForStore item store.
 func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
+	theme := theme.Load()
+	var (
+		downloadRowStyle = s.Of(
+			s.Width(s.Fill),
+			s.Padding(8, 10),
+			s.Radius(6),
+			s.Background(theme.SurfaceContainer.Color),
+			s.BorderWidth(1),
+			s.BorderColor(theme.Outline.Color),
+			s.Gap(10),
+			s.Align(s.Center),
+		)
+		downloadActionButtonStyle = s.Of(
+			s.Width(32),
+			s.Height(32),
+			s.Padding(0),
+			s.NoShrink(true),
+		)
+		downloadHeroColumnStyle = s.Of(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.Gap(2),
+		)
+		downloadNameStyle = s.Of(
+			s.FontWeight(s.Medium),
+			s.MaxLines(1),
+		)
+		downloadIDStyle = s.Of(
+			s.TextColor(theme.SurfaceVariant.Color),
+			s.FontSize(12),
+			s.MaxLines(1),
+		)
+		outPathStyle = s.Of(
+			s.TextColor(theme.SurfaceVariant.Color),
+			s.FontSize(12),
+			s.MaxLines(1),
+		)
+		downloadStatusStyle = s.Of(
+			s.TextColor(theme.SurfaceVariant.Color),
+			s.NoShrink(true),
+			s.NoWrap(true),
+			s.MaxLines(1),
+		)
+		downloadProgressColumnStyle = s.Of(
+			s.Width(200),
+			s.Gap(5),
+		)
+		downloadProgressRowStyle = s.Of(
+			s.NoShrink(true),
+			s.Gap(2),
+			s.Align(s.Center),
+		)
+		downloadSizeTextStyle = s.Of(
+			s.NoWrap(true),
+			s.MaxLines(1),
+		)
+		downloadCompletedStyle = s.Of(
+			downloadSizeTextStyle,
+			s.TextColor(theme.Primary.Color),
+			s.FontSize(12),
+		)
+		downloadTotalStyle = s.Of(
+			downloadSizeTextStyle,
+			s.TextColor(theme.Secondary.Color),
+			s.FontSize(12),
+		)
+		downloadSpeedStyle = s.Of(
+			s.NoShrink(true),
+			s.NoWrap(true),
+			s.MaxLines(1),
+			s.FontSize(12),
+			s.TextColor(theme.Tertiary.Color),
+		)
+	)
 	id := entry.Select(func(e *downloader.Entry) string { return e.GID.String() })
-	showID := entry.Select(func(e *downloader.Entry) bool { return e.DisplayName != "" || strings.Join(e.Files, "") != "" })
+	showID := entry.Select(
+		func(e *downloader.Entry) bool { return e.DisplayName != "" || strings.Join(e.Files, "") != "" },
+	)
 	name := entry.Select(func(e *downloader.Entry) string {
 		if e.DisplayName != "" {
 			return e.DisplayName
@@ -96,13 +103,25 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 		return e.GID.String()
 	})
 	iconName := entry.Select(func(e *downloader.Entry) string {
-		if e.Status == aria2.StatusActive {
-			return "downloading"
+		var icon string
+		switch e.Status {
+		case aria2.StatusActive:
+			icon = "downloading-fill"
+		case aria2.StatusComplete:
+			icon = "check_circle-fill"
+		case aria2.StatusError, aria2.StatusRemoved:
+			icon = "restart_alt-fill"
+		case aria2.StatusWaiting, aria2.StatusPaused:
+			icon = "resume-fill"
+		default:
+			icon = "download-fill"
 		}
-		return "download"
+		return icon
 	})
 	status := entry.Select(func(e *downloader.Entry) string { return e.Status.String() })
-	completed := entry.Select(func(e *downloader.Entry) string { return e.CompletedLength.String() })
+	completed := entry.Select(
+		func(e *downloader.Entry) string { return e.CompletedLength.String() },
+	)
 	total := entry.Select(func(e *downloader.Entry) string { return e.TotalLength.String() })
 	perc := entry.Select(func(e *downloader.Entry) float64 {
 		return mathops.RatToFloat64(e.CompletedLength, e.TotalLength)
@@ -125,13 +144,21 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	})
 
 	ui.Row().Style(downloadRowStyle).ContextMenu(func(m *ui.Menu) {
-		m.Item("Restart").OnClick(func() {
+		m.Item("Restart").Icon(icons.MenuIcon("restart_alt-fill", color.White)).OnClick(func() {
 			restartDownload(ui.Current(), mgr, entry.Peek().GID)
 		})
 	}).Children(func() {
-		ButtonIcon(iconName).Style(downloadActionButtonStyle).OnClick(func() {
-			toggleDownload(ui.Current(), mgr, entry.Peek())
-		})
+		ui.Button("").
+			Disabled(entry.Select(func(v *downloader.Entry) bool { return v.Status == aria2.StatusComplete })).
+			Children(func() {
+				ui.Dynamic(func() {
+					ui.Icon(icons.SVG(iconName.Get()))
+				})
+			}).
+			Style(downloadActionButtonStyle).
+			OnClick(func() {
+				toggleDownload(ui.Current(), mgr, entry.Peek())
+			})
 		ui.Column().Style(downloadHeroColumnStyle).Children(func() {
 			ui.Text(name).Style(downloadNameStyle)
 			ui.Show(showID, func() {

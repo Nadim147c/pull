@@ -172,7 +172,12 @@ func TestDownloadStoreListAndUnfinished(t *testing.T) {
 		{GID: 2, URIs: []string{"https://example.com/2"}, Status: aria2.StatusComplete},
 		{GID: 3, URIs: []string{"https://example.com/3"}, Status: aria2.StatusWaiting},
 		{GID: 4, URIs: []string{"https://example.com/4"}, Status: aria2.StatusPaused},
-		{GID: 5, URIs: []string{"https://example.com/5"}, Status: aria2.StatusError, ErrorCode: aria2.Aria2StatusNetworkProblem},
+		{
+			GID:       5,
+			URIs:      []string{"https://example.com/5"},
+			Status:    aria2.StatusError,
+			ErrorCode: aria2.Aria2StatusNetworkProblem,
+		},
 		{GID: 6, URIs: []string{"https://example.com/6"}, Status: aria2.StatusRemoved},
 	}
 	for i := range items {
@@ -202,7 +207,11 @@ func TestDownloadStoreListAndUnfinished(t *testing.T) {
 		t.Fatalf("ListUnfinished len = %d, want 2: %+v", len(unfinished), unfinished)
 	}
 	if unfinished[0].GID != 1 || unfinished[1].GID != 3 {
-		t.Fatalf("ListUnfinished GIDs = [%v, %v], want [1, 3]", unfinished[0].GID, unfinished[1].GID)
+		t.Fatalf(
+			"ListUnfinished GIDs = [%v, %v], want [1, 3]",
+			unfinished[0].GID,
+			unfinished[1].GID,
+		)
 	}
 }
 
@@ -221,10 +230,24 @@ func TestDownloadStoreNotFoundErrors(t *testing.T) {
 	if err := store.Update(ctx, &Download{ID: 999, GID: 999}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("Update err = %v, want sql.ErrNoRows", err)
 	}
-	if err := store.UpdateStateByGID(ctx, 999, DownloadState{Status: aria2.StatusPaused}); !errors.Is(err, sql.ErrNoRows) {
+	if err := store.UpdateStateByGID(
+		ctx,
+		999,
+		DownloadState{Status: aria2.StatusPaused},
+	); !errors.Is(
+		err,
+		sql.ErrNoRows,
+	) {
 		t.Fatalf("UpdateStateByGID err = %v, want sql.ErrNoRows", err)
 	}
-	if err := store.UpdateStatusByGID(ctx, 999, aria2.StatusRemoved); !errors.Is(err, sql.ErrNoRows) {
+	if err := store.UpdateStatusByGID(
+		ctx,
+		999,
+		aria2.StatusRemoved,
+	); !errors.Is(
+		err,
+		sql.ErrNoRows,
+	) {
 		t.Fatalf("UpdateStatusByGID err = %v, want sql.ErrNoRows", err)
 	}
 	if err := store.Delete(ctx, 999); !errors.Is(err, sql.ErrNoRows) {

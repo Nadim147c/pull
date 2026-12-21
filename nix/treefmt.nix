@@ -52,6 +52,7 @@
         programs = {
           actionlint.enable = true;
           golangci-lint.enable = true;
+          golines.enable = true;
           gofumpt.enable = true;
           deadnix.enable = true;
           dos2unix.enable = true;

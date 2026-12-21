@@ -62,13 +62,25 @@ func (r *registry) Add(fn func(t *testing.T, m *Env)) {
 	prefix, _, _ := strings.Cut(name, "_")
 	version, err := strconv.ParseInt(prefix, 10, 64)
 	if err != nil {
-		panic(fmt.Sprintf("migrationTests.Add: %q must be named NNNNN_name_test.go", filepath.Base(file)))
+		panic(
+			fmt.Sprintf(
+				"migrationTests.Add: %q must be named NNNNN_name_test.go",
+				filepath.Base(file),
+			),
+		)
 	}
 	if r.tests == nil {
 		r.tests = make(map[int64]migrationTest)
 	}
 	if prev, dup := r.tests[version]; dup {
-		panic(fmt.Sprintf("migrationTests.Add: version %d registered twice (%s, %s)", version, prev.name, name))
+		panic(
+			fmt.Sprintf(
+				"migrationTests.Add: version %d registered twice (%s, %s)",
+				version,
+				prev.name,
+				name,
+			),
+		)
 	}
 	r.tests[version] = migrationTest{name: name, fn: fn}
 }
@@ -132,19 +144,32 @@ func (e *Env) Exec(query string, args ...any) {
 // HasTable reports whether a table exists.
 func (e *Env) HasTable(name string) bool {
 	e.t.Helper()
-	return Value[int](e, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name) > 0
+	return Value[int](
+		e,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		name,
+	) > 0
 }
 
 // HasIndex reports whether an index exists.
 func (e *Env) HasIndex(name string) bool {
 	e.t.Helper()
-	return Value[int](e, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name) > 0
+	return Value[int](
+		e,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`,
+		name,
+	) > 0
 }
 
 // HasColumn reports whether a table has a column.
 func (e *Env) HasColumn(table, column string) bool {
 	e.t.Helper()
-	return Value[int](e, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column) > 0
+	return Value[int](
+		e,
+		`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`,
+		table,
+		column,
+	) > 0
 }
 
 // Value runs a single-row, single-column query and returns the result, e.g.

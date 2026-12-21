@@ -86,7 +86,11 @@ func (s *Session) call(op string, fn func(p uintptr) int32) error {
 }
 
 // query runs a function returning a buffer, then decodes and frees it.
-func (s *Session) query(op string, fn func(p uintptr, out **byte, n *uintptr) int32, parse func(*decoder)) error {
+func (s *Session) query(
+	op string,
+	fn func(p uintptr, out **byte, n *uintptr) int32,
+	parse func(*decoder),
+) error {
 	var data []byte
 	err := s.do(func(p uintptr) error {
 		var out *byte

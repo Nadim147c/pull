@@ -28,7 +28,7 @@ buildGoModule (finalAttrs: {
     }
   );
 
-  vendorHash = "sha256-h5ea7NQHS5fw2jyE23/pQGpBe/V64DRTFuAaxK7HemE=";
+  vendorHash = "sha256-M9DjlIEGrcBHCXDhlvUQcyDH7jR9wOPMvT8bOUC8bbo=";
 
   ldflags = [
     "-s"
@@ -100,9 +100,6 @@ buildGoModule (finalAttrs: {
     license = lib.licenses.gpl3Only;
     mainProgram = "pull";
     maintainers = with lib.maintainers; [ Nadim147c ];
-    platforms = [
-      "x86_64-linux"
-      "aarch64-linux"
-    ];
+    platforms = lib.platforms.linux;
   };
 })

@@ -97,7 +97,8 @@ func tableExists(t *testing.T, ctx context.Context, d *Database, name string) bo
 func schemaVersion(t *testing.T, ctx context.Context, d *Database) int64 {
 	t.Helper()
 	var v int64
-	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version`).Scan(&v); err != nil {
+	if err := d.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version`).
+		Scan(&v); err != nil {
 		t.Fatalf("read goose_db_version: %v", err)
 	}
 	return v

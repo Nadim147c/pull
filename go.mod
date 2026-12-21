@@ -5,6 +5,7 @@ go 1.27.4
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
+	github.com/Nadim147c/material/v3 v3.1.2
 	github.com/adrg/xdg v0.5.3
 	github.com/egoist/mygo v1.0.0-beta.14
 	github.com/glebarez/go-sqlite v1.23.0

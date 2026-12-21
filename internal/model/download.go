@@ -258,7 +258,11 @@ func (s *downloadStore) Update(ctx context.Context, d *Download) error {
 }
 
 // UpdateStateByGID updates mutable progress and status fields for the download with gid.
-func (s *downloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, state DownloadState) error {
+func (s *downloadStore) UpdateStateByGID(
+	ctx context.Context,
+	gid aria2.GID,
+	state DownloadState,
+) error {
 	now := time.Now().UTC().UnixNano()
 	var completedAt sql.NullInt64
 	if state.Status == aria2.StatusComplete {
@@ -299,7 +303,11 @@ func (s *downloadStore) UpdateStateByGID(ctx context.Context, gid aria2.GID, sta
 }
 
 // UpdateStatusByGID sets only the status (and updated_at/completed_at) of the download with gid.
-func (s *downloadStore) UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error {
+func (s *downloadStore) UpdateStatusByGID(
+	ctx context.Context,
+	gid aria2.GID,
+	status aria2.Status,
+) error {
 	now := time.Now().UTC().UnixNano()
 	var completedAt sql.NullInt64
 	if status == aria2.StatusComplete {
@@ -334,7 +342,11 @@ func (s *downloadStore) Delete(ctx context.Context, id int64) error {
 	return requireAffected(res)
 }
 
-func (s *downloadStore) queryDownloads(ctx context.Context, query string, args ...any) ([]Download, error) {
+func (s *downloadStore) queryDownloads(
+	ctx context.Context,
+	query string,
+	args ...any,
+) ([]Download, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("model: query downloads: %w", err)

@@ -1,3 +1,5 @@
+github.com/Nadim147c/material/v3 v3.1.2 h1:y9Yg9Hwr6IXduKUwD/7ST2QImy2Rqn6ZmpVKbv7Q+DU=
+github.com/Nadim147c/material/v3 v3.1.2/go.mod h1:ThN+dRdC+CDN2qXSGMn32KqtcXwYtb/trDM82cdZI6g=
 github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67IQOfM=
 github.com/ProtonMail/go-crypto v1.4.1/go.mod h1:e1OaTyu5SYVrO9gKOEhTc+5UcXtTUa+P3uLudwcgPqo=
 github.com/adrg/xdg v0.5.3 h1:xRnxJXne7+oWDatRhR1JLnvuccuIeCoBu2rtuLqQB78=

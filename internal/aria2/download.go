@@ -31,7 +31,12 @@ func (s *Session) AddMetalink(path string, opts Options, pos ...int) (gids []GID
 }
 
 // AddTorrent adds a .torrent file. webSeeds may be nil. Use AddURI for magnets.
-func (s *Session) AddTorrent(path string, webSeeds []string, opts Options, pos ...int) (GID, error) {
+func (s *Session) AddTorrent(
+	path string,
+	webSeeds []string,
+	opts Options,
+	pos ...int,
+) (GID, error) {
 	w, o := encodeStrings(webSeeds), encodeOptions(opts)
 	var gid uint64
 	err := s.call("AddTorrent", func(p uintptr) int32 {
@@ -102,9 +107,11 @@ func (s *Session) ChangeGlobalOption(opts Options) error {
 
 // GlobalOption returns a global option, or "" if it is not available.
 func (s *Session) GlobalOption(name string) (value string, err error) {
-	err = s.query("GetGlobalOption",
+	err = s.query(
+		"GetGlobalOption",
 		func(p uintptr, out **byte, n *uintptr) int32 { return api.GetGlobalOption(p, name, out, n) },
-		func(d *decoder) { value = d.str() })
+		func(d *decoder) { value = d.str() },
+	)
 	return value, err
 }
 
@@ -124,7 +131,10 @@ func (s *Session) GlobalStat() (st GlobalStat, err error) {
 }
 
 // byGID adapts a per download getter to query.
-func byGID(gid GID, fn func(uintptr, uint64, **byte, *uintptr) int32) func(uintptr, **byte, *uintptr) int32 {
+func byGID(
+	gid GID,
+	fn func(uintptr, uint64, **byte, *uintptr) int32,
+) func(uintptr, **byte, *uintptr) int32 {
 	return func(p uintptr, out **byte, n *uintptr) int32 { return fn(p, uint64(gid), out, n) }
 }
 
