@@ -18,15 +18,15 @@ import (
 
 // DownloadRow renders a reactive download row backed by a ForStore item store.
 func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
-	theme := theme.Load()
+	t := theme.Load()
 	var (
 		downloadRowStyle = s.Of(
 			s.Width(s.Fill),
 			s.Padding(8, 10),
 			s.Radius(6),
-			s.Background(theme.SurfaceContainer.Color),
+			s.Background(t.SurfaceContainer.Color),
 			s.BorderWidth(1),
-			s.BorderColor(theme.Outline.Color),
+			s.BorderColor(t.Outline.Color),
 			s.Gap(10),
 			s.Align(s.Center),
 		)
@@ -46,20 +46,34 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 			s.MaxLines(1),
 		)
 		downloadIDStyle = s.Of(
-			s.TextColor(theme.SurfaceVariant.Color),
+			s.TextColor(t.SurfaceVariant.Color),
 			s.FontSize(12),
 			s.MaxLines(1),
 		)
 		outPathStyle = s.Of(
-			s.TextColor(theme.SurfaceVariant.Color),
+			s.TextColor(t.SurfaceVariant.Color),
 			s.FontSize(12),
 			s.MaxLines(1),
 		)
 		downloadStatusStyle = s.Of(
-			s.TextColor(theme.SurfaceVariant.Color),
+			s.TextColor(t.SurfaceVariant.Color),
 			s.NoShrink(true),
 			s.NoWrap(true),
 			s.MaxLines(1),
+			s.Dynamic(func() s.Attr {
+				status := entry.Select(func(v *downloader.Entry) aria2.Status { return v.Status })
+				switch status.Get() {
+				case aria2.StatusActive:
+					return s.TextColor(t.Primary.Color)
+				case aria2.StatusComplete:
+					return s.TextColor(t.Secondary.Color)
+				case aria2.StatusError, aria2.StatusRemoved:
+					return s.TextColor(t.Error.Color)
+				case aria2.StatusWaiting, aria2.StatusPaused:
+					return s.TextColor(theme.Mix(t.Error, t.Tertiary, 0.5).Color)
+				}
+				panic("unreachable")
+			}),
 		)
 		downloadProgressColumnStyle = s.Of(
 			s.Width(200),
@@ -76,12 +90,12 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 		)
 		downloadCompletedStyle = s.Of(
 			downloadSizeTextStyle,
-			s.TextColor(theme.Primary.Color),
+			s.TextColor(t.Primary.Color),
 			s.FontSize(12),
 		)
 		downloadTotalStyle = s.Of(
 			downloadSizeTextStyle,
-			s.TextColor(theme.Secondary.Color),
+			s.TextColor(t.Secondary.Color),
 			s.FontSize(12),
 		)
 		downloadSpeedStyle = s.Of(
@@ -89,7 +103,7 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 			s.NoWrap(true),
 			s.MaxLines(1),
 			s.FontSize(12),
-			s.TextColor(theme.Tertiary.Color),
+			s.TextColor(t.Tertiary.Color),
 		)
 	)
 	id := entry.Select(func(e *downloader.Entry) string { return e.GID.String() })
@@ -106,7 +120,7 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 		var icon string
 		switch e.Status {
 		case aria2.StatusActive:
-			icon = "downloading-fill"
+			icon = "pause-fill"
 		case aria2.StatusComplete:
 			icon = "check_circle-fill"
 		case aria2.StatusError, aria2.StatusRemoved:
@@ -114,7 +128,7 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 		case aria2.StatusWaiting, aria2.StatusPaused:
 			icon = "resume-fill"
 		default:
-			icon = "download-fill"
+			panic("unreachable")
 		}
 		return icon
 	})
@@ -149,7 +163,9 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 		})
 	}).Children(func() {
 		ui.Button("").
-			Disabled(entry.Select(func(v *downloader.Entry) bool { return v.Status == aria2.StatusComplete })).
+			Disabled(entry.Select(func(v *downloader.Entry) bool {
+				return v.Status == aria2.StatusComplete
+			})).
 			Children(func() {
 				ui.Dynamic(func() {
 					ui.Icon(icons.SVG(iconName.Get()))

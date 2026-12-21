@@ -6,6 +6,7 @@ import (
 
 	"github.com/Nadim147c/material/v3"
 	mc "github.com/Nadim147c/material/v3/color"
+	"github.com/Nadim147c/material/v3/num"
 	"github.com/egoist/mygo/style"
 )
 
@@ -15,11 +16,29 @@ type Color struct {
 
 var _ color.Color = (*Color)(nil)
 
+func (c Color) ARGB() mc.ARGB {
+	return mc.ARGBFromInterface(c)
+}
+
 func (c Color) RGBA() (uint32, uint32, uint32, uint32) {
 	r, g, b, a := c.R, c.G, c.B, c.A
 	// Convert from 8-bit to 16-bit by scaling: v * 0x101 == v * 257
 	const m = 0x101
 	return uint32(r) * m, uint32(g) * m, uint32(b) * m, uint32(a) * m
+}
+
+func blend(a, b mc.OkLab, t float64) mc.OkLab {
+	return mc.OkLab{
+		L: num.Lerp(a.L, b.L, t),
+		A: num.Lerp(a.A, b.A, t),
+		B: num.Lerp(a.B, b.B, t),
+	}
+}
+
+func Mix(a, b Color, t float64) Color {
+	from := mc.ARGBFromInterface(a).ToOkLab()
+	to := mc.ARGBFromInterface(b).ToOkLab()
+	return convert(blend(from, to, t).ToARGB())
 }
 
 type Colors struct {
@@ -99,7 +118,7 @@ func convert(c mc.ARGB) Color {
 	}
 }
 
-func Generate(c color.Color, dark bool) {
+func Generate(c color.Color, dark bool) Colors {
 	p, _ := material.Generate(
 		material.FromColor(c),
 		material.WithVariant(material.VariantTonalSpot),
@@ -186,4 +205,6 @@ func Generate(c color.Color, dark bool) {
 		Inverse:        colors.InverseSurface.Color,
 		InverseText:    colors.InverseOnSurface.Color,
 	}
+
+	return colors
 }
