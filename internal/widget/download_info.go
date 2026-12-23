@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"log/slog"
 	"strings"
+	"time"
 
 	"pull/internal/aria2"
 	"pull/internal/downloader"
@@ -34,12 +35,14 @@ var (
 	statusStyle       = s.Of(s.NoShrink(true), s.NoWrap(true), s.MaxLines(1))
 
 	progressColumnStyle = s.Of(s.Width(200), s.Gap(5))
+	timeColumnStyle     = s.Of(s.Gap(5))
 	progressRowStyle    = s.Of(s.NoShrink(true), s.Gap(2), s.Align(s.Center))
 
 	sizeStyle      = s.Of(s.NoWrap(true), s.MaxLines(1), s.FontSize(12))
 	completedStyle = s.Of(sizeStyle, s.TextColor(s.Palette.Accent))
 	totalStyle     = s.Of(sizeStyle, s.TextColor(theme.Secondary))
 	speedStyle     = s.Of(sizeStyle, s.NoShrink(true), s.TextColor(theme.Tertiary))
+	etaStyle       = s.Of(sizeStyle, s.NoShrink(true), s.TextColor(theme.Secondary))
 )
 
 func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
@@ -72,6 +75,16 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 			return e.DownloadSpeed.String()
 		}
 		return "0 B/s"
+	})
+	eta := entry.Select(func(e *downloader.Entry) string {
+		if e.DownloadSpeed == 0 {
+			return "∞"
+		}
+		left := e.TotalLength - e.CompletedLength
+		speed := e.DownloadSpeed.BytesPerSecond()
+		sec := mathops.RatToFloat64(left.Value(), int64(speed)) //nolint
+		eta := time.Duration(sec * float64(time.Second))
+		return formatDuration(eta)
 	})
 
 	ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
@@ -115,7 +128,10 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 			})
 		})
 
-		ui.Text(speed).Style(speedStyle)
+		ui.Column().Style(timeColumnStyle).Children(func() {
+			ui.Text(speed).Style(speedStyle)
+			ui.Text(eta).Style(etaStyle)
+		})
 	})
 }
 
@@ -188,4 +204,51 @@ func restartDownload(mgr downloader.Manager, e downloader.Entry) {
 		return
 	}
 	slog.Info("restarted download", "id", e.ID)
+}
+
+type unitSpec struct {
+	unit   time.Duration
+	suffix string
+}
+
+var compactUnits = []unitSpec{
+	{365 * 24 * time.Hour, "y"},
+	{7 * 24 * time.Hour, "w"},
+	{24 * time.Hour, "d"},
+	{time.Hour, "h"},
+	{time.Minute, "m"},
+	{time.Second, "s"},
+}
+
+// FormatDuration formats a time.Duration into a compact string like "5d 3min 3s".
+func formatDuration(d time.Duration) string {
+	if d == 0 {
+		return "0s"
+	}
+
+	var sign string
+	if d < 0 {
+		sign = "-"
+		d = -d
+	}
+
+	var count int
+	var parts []string
+	for _, u := range compactUnits {
+		if count == 3 {
+			break
+		}
+		if d >= u.unit {
+			n := d / u.unit
+			if n != 0 {
+				count++
+				d -= n * u.unit
+				parts = append(parts, fmt.Sprintf("%d%s", n, u.suffix))
+			}
+		}
+	}
+	if len(parts) != 0 {
+		return sign + strings.Join(parts, " ")
+	}
+	return "0s"
 }
