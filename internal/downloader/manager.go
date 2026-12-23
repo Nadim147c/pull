@@ -29,6 +29,7 @@ var ErrStoreUnavailable = errors.New("downloader: store unavailable")
 
 // Entry holds the tracked state and scalar metadata of a download.
 type Entry struct {
+	ID              int64
 	GID             aria2.GID
 	Seq             uint64
 	DisplayName     string
@@ -45,7 +46,7 @@ type Entry struct {
 }
 
 // EntryFromInfo builds an Entry from an aria2 download snapshot.
-func EntryFromInfo(gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
+func EntryFromInfo(id int64, gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
 	var fileName string
 	for _, f := range info.Files {
 		if fileName == "" || len(f.Path) < len(fileName) {
@@ -53,6 +54,7 @@ func EntryFromInfo(gid aria2.GID, seq uint64, info aria2.DownloadInfo) Entry {
 		}
 	}
 	return Entry{
+		ID:              id,
 		GID:             gid,
 		Seq:             seq,
 		DisplayName:     info.DisplayName,
@@ -95,22 +97,26 @@ type manager struct {
 
 	mu        sync.Mutex
 	nextSeq   uint64
-	entries   map[aria2.GID]Entry
+	nextID    int64
+	entries   map[int64]Entry
+	gidToID   map[aria2.GID]int64
 	onChange  func([]Entry)
 	closeOnce sync.Once
 	closeErr  error
 }
 
 type Manager interface {
-	AddURI(uris []string, opts aria2.Options) (aria2.GID, error)
+	AddURI(uris []string, opts aria2.Options) (int64, error)
 	Close() error
-	Pause(gid aria2.GID, force bool) error
-	Remove(gid aria2.GID, force bool) error
-	Restart(gid aria2.GID) error
+	Pause(id int64, force bool) error
+	Remove(id int64, force bool) error
+	Restart(id int64) error
 	SetOnChange(fn func([]Entry))
 	Snapshot() []Entry
-	Unpause(gid aria2.GID) error
+	Unpause(id int64) error
 }
+
+var _ Manager = (*manager)(nil)
 
 // New initializes aria2, opens a session, restores history, and starts background processing.
 func New(parent context.Context, cfg Config) (Manager, error) {
@@ -135,7 +141,9 @@ func New(parent context.Context, cfg Config) (Manager, error) {
 		persistMu:    sync.Mutex{},
 		mu:           sync.Mutex{},
 		nextSeq:      0,
-		entries:      make(map[aria2.GID]Entry),
+		nextID:       0,
+		entries:      make(map[int64]Entry),
+		gidToID:      make(map[aria2.GID]int64),
 		onChange:     cfg.OnChange,
 		closeOnce:    sync.Once{},
 		closeErr:     nil,
@@ -189,8 +197,8 @@ func (m *manager) SetOnChange(fn func([]Entry)) {
 	m.mu.Unlock()
 }
 
-// AddURI validates and queues a download, returning its GID.
-func (m *manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
+// AddURI validates and queues a download, returning its ID.
+func (m *manager) AddURI(uris []string, opts aria2.Options) (int64, error) {
 	cleaned := make([]string, 0, len(uris))
 	for _, u := range uris {
 		if trimmed := strings.TrimSpace(u); trimmed != "" {
@@ -207,59 +215,67 @@ func (m *manager) AddURI(uris []string, opts aria2.Options) (aria2.GID, error) {
 	}
 
 	info, infoErr := m.session.Info(gid)
+	id := m.persistNew(gid, cleaned, opts, info, infoErr == nil)
 	if infoErr == nil {
-		m.upsert(gid, info)
+		m.upsert(id, gid, info)
 	}
-	m.persistNew(gid, cleaned, opts, info, infoErr == nil)
-	return gid, nil
+	return id, nil
 }
 
 // Pause pauses a download and updates its tracked state.
-func (m *manager) Pause(gid aria2.GID, force bool) error {
-	err := m.session.Pause(gid, force)
+func (m *manager) Pause(id int64, force bool) error {
+	gid, err := m.lookupGID(id)
+	if err != nil {
+		return err
+	}
+	err = m.session.Pause(gid, force)
 	if err != nil {
 		return err
 	}
 	info, err := m.session.Info(gid)
 	if err == nil {
-		m.upsert(gid, info)
+		m.upsert(id, gid, info)
 	}
 	return nil
 }
 
 // Unpause resumes a paused download and updates its tracked state.
 // If the download is not present in the aria2 session, it restarts from the store.
-func (m *manager) Unpause(gid aria2.GID) error {
-	err := m.session.Unpause(gid)
+func (m *manager) Unpause(id int64) error {
+	gid, err := m.lookupGID(id)
+	if err != nil {
+		return err
+	}
+	err = m.session.Unpause(gid)
 	if err != nil {
 		if errors.Is(err, aria2.ErrNotFound) {
-			return m.Restart(gid)
+			return m.Restart(id)
 		}
 		_, infoErr := m.session.Info(gid)
 		if errors.Is(infoErr, aria2.ErrNotFound) {
-			return m.Restart(gid)
+			return m.Restart(id)
 		}
 		return err
 	}
 	info, err := m.session.Info(gid)
 	if err == nil {
-		m.upsert(gid, info)
+		m.upsert(id, gid, info)
 	}
 	return nil
 }
 
 // Restart restarts a download from its persisted record and updates its tracked state.
-func (m *manager) Restart(gid aria2.GID) error {
+func (m *manager) Restart(id int64) error {
 	if m.store == nil {
 		return ErrStoreUnavailable
 	}
-	rec, err := m.store.GetByGID(m.ctx, gid)
+	rec, err := m.store.GetByID(m.ctx, id)
 	if err != nil {
 		return err
 	}
 
 	if len(rec.URIs) > 0 {
-		err = m.removeIfActive(gid)
+		err = m.removeIfActive(rec.GID)
 		if err != nil {
 			return err
 		}
@@ -267,24 +283,28 @@ func (m *manager) Restart(gid aria2.GID) error {
 
 	var prevSeq uint64
 	m.mu.Lock()
-	if old, ok := m.entries[gid]; ok {
+	if old, ok := m.entries[id]; ok {
 		prevSeq = old.Seq
 	}
 	m.mu.Unlock()
 
 	updated, restartErr := m.restartRecord(m.ctx, rec)
-	m.replaceEntry(gid, updated, prevSeq)
+	m.replaceEntry(id, rec.GID, updated, prevSeq)
 	return restartErr
 }
 
 // Remove stops and removes a download from the session and tracked list.
-func (m *manager) Remove(gid aria2.GID, force bool) error {
-	err := m.session.Remove(gid, force)
+func (m *manager) Remove(id int64, force bool) error {
+	gid, err := m.lookupGID(id)
+	if err != nil {
+		return err
+	}
+	err = m.session.Remove(gid, force)
 	if err != nil && !errors.Is(err, aria2.ErrNotFound) {
 		return err
 	}
-	m.remove(gid)
-	m.persistStatus(gid, aria2.StatusRemoved)
+	m.remove(id)
+	m.persistStatus(id, aria2.StatusRemoved)
 	return nil
 }
 
@@ -311,26 +331,54 @@ func (m *manager) Close() error {
 	return m.closeErr
 }
 
+func (m *manager) lookupGID(id int64) (aria2.GID, error) {
+	m.mu.Lock()
+	entry, ok := m.entries[id]
+	m.mu.Unlock()
+	if ok && entry.GID != 0 {
+		return entry.GID, nil
+	}
+	if m.store == nil {
+		return 0, ErrStoreUnavailable
+	}
+	rec, err := m.store.GetByID(m.ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	return rec.GID, nil
+}
+
 func (m *manager) handleEvent(s *aria2.Session, event aria2.Event, gid aria2.GID) {
+	m.mu.Lock()
+	id, known := m.gidToID[gid]
+	m.mu.Unlock()
+
 	info, err := s.Info(gid)
 	if err != nil {
 		if errors.Is(err, aria2.ErrNotFound) {
-			m.remove(gid)
+			if known {
+				m.remove(id)
+			}
 			return
 		}
-		slog.Warn("failed to read download info on event", "gid", gid, "event", event, "error", err)
+		slog.Warn("failed to read download info on event", "id", id, "gid", gid, "event", event, "error", err)
+		return
+	}
+
+	if !known {
 		return
 	}
 
 	slog.Info(
 		"download update",
+		"id", id,
 		"gid", gid,
 		"event", event,
 		"status", info.Status,
 		"progress", mathops.RatToFloat64(info.CompletedLength, info.TotalLength)*100,
 		"download_speed", info.DownloadSpeed,
 	)
-	m.upsert(gid, info)
+	m.upsert(id, gid, info)
 }
 
 func (m *manager) pollLoop(ctx context.Context) {
@@ -348,28 +396,34 @@ func (m *manager) pollLoop(ctx context.Context) {
 }
 
 func (m *manager) pollOnce() {
+	type target struct {
+		id  int64
+		gid aria2.GID
+	}
+
 	m.mu.Lock()
-	gids := make([]aria2.GID, 0, len(m.entries))
-	for gid, entry := range m.entries {
-		if entry.NeedsPoll() {
-			gids = append(gids, gid)
+	targets := make([]target, 0, len(m.entries))
+	for id, entry := range m.entries {
+		if entry.NeedsPoll() && entry.GID != 0 {
+			targets = append(targets, target{id: id, gid: entry.GID})
 		}
 	}
 	m.mu.Unlock()
 
-	if len(gids) == 0 {
+	if len(targets) == 0 {
 		return
 	}
 
 	type update struct {
+		id   int64
 		gid  aria2.GID
 		info aria2.DownloadInfo
 	}
-	updates := make([]update, 0, len(gids))
-	for _, gid := range gids {
-		info, err := m.session.Info(gid)
+	updates := make([]update, 0, len(targets))
+	for _, t := range targets {
+		info, err := m.session.Info(t.gid)
 		if err == nil {
-			updates = append(updates, update{gid: gid, info: info})
+			updates = append(updates, update{id: t.id, gid: t.gid, info: info})
 		}
 	}
 	if len(updates) == 0 {
@@ -380,21 +434,24 @@ func (m *manager) pollOnce() {
 		snapshot  []Entry
 		onChange  func([]Entry)
 		changed   bool
-		persisted []Entry
+		persisted []int64
 	)
 
 	m.mu.Lock()
 	for _, u := range updates {
-		existing, exists := m.entries[u.gid]
+		existing, exists := m.entries[u.id]
 		if !exists {
 			continue
 		}
-		next := mergeEntry(existing, true, u.gid, existing.Seq, u.info)
+		next := mergeEntry(u.id, existing, true, u.gid, existing.Seq, u.info)
 		if !reflect.DeepEqual(next, existing) {
-			m.entries[u.gid] = next
+			m.entries[u.id] = next
+			if u.gid != 0 {
+				m.gidToID[u.gid] = u.id
+			}
 			changed = true
 			if !samePersistentState(existing, next) {
-				persisted = append(persisted, next)
+				persisted = append(persisted, u.id)
 			}
 		}
 	}
@@ -404,48 +461,54 @@ func (m *manager) pollOnce() {
 	}
 	m.mu.Unlock()
 
-	for _, entry := range persisted {
-		m.persistState(entry.GID)
+	for _, id := range persisted {
+		m.persistState(id)
 	}
 	if changed && onChange != nil {
 		onChange(snapshot)
 	}
 }
 
-func (m *manager) upsert(gid aria2.GID, info aria2.DownloadInfo) {
+func (m *manager) upsert(id int64, gid aria2.GID, info aria2.DownloadInfo) {
 	m.mu.Lock()
-	existing, exists := m.entries[gid]
+	existing, exists := m.entries[id]
 	seq := existing.Seq
 	if !exists {
 		m.nextSeq++
 		seq = m.nextSeq
 	}
-	next := mergeEntry(existing, exists, gid, seq, info)
-	if exists && samePersistentState(next, existing) {
-		m.mu.Unlock()
-		return
+	next := mergeEntry(id, existing, exists, gid, seq, info)
+	persistentChanged := exists && !samePersistentState(existing, next)
+	m.entries[id] = next
+	if existing.GID != 0 && existing.GID != gid {
+		delete(m.gidToID, existing.GID)
 	}
-	persistentChanged := exists && !reflect.DeepEqual(existing, next)
-	m.entries[gid] = next
+	if gid != 0 {
+		m.gidToID[gid] = id
+	}
 	snapshot := m.snapshotLocked()
 	onChange := m.onChange
 	m.mu.Unlock()
 
 	if persistentChanged {
-		m.persistState(gid)
+		m.persistState(id)
 	}
 	if onChange != nil {
 		onChange(snapshot)
 	}
 }
 
-func (m *manager) remove(gid aria2.GID) {
+func (m *manager) remove(id int64) {
 	m.mu.Lock()
-	if _, exists := m.entries[gid]; !exists {
+	entry, exists := m.entries[id]
+	if !exists {
 		m.mu.Unlock()
 		return
 	}
-	delete(m.entries, gid)
+	delete(m.entries, id)
+	if entry.GID != 0 {
+		delete(m.gidToID, entry.GID)
+	}
 	snapshot := m.snapshotLocked()
 	onChange := m.onChange
 	m.mu.Unlock()
@@ -489,13 +552,22 @@ func (m *manager) restoreHistory(ctx context.Context) error {
 
 		m.mu.Lock()
 		m.nextSeq++
-		m.entries[rec.GID] = entryFromRecord(rec, m.nextSeq)
+		if rec.ID > m.nextID {
+			m.nextID = rec.ID
+		}
+		m.entries[rec.ID] = entryFromRecord(rec, m.nextSeq)
+		if rec.GID != 0 {
+			m.gidToID[rec.GID] = rec.ID
+		}
 		m.mu.Unlock()
 	}
 	return nil
 }
 
 func (m *manager) removeIfActive(gid aria2.GID) error {
+	if gid == 0 {
+		return nil
+	}
 	info, err := m.session.Info(gid)
 	if errors.Is(err, aria2.ErrNotFound) {
 		return nil
@@ -514,28 +586,30 @@ func (m *manager) removeIfActive(gid aria2.GID) error {
 	return nil
 }
 
-func (m *manager) replaceEntry(oldGID aria2.GID, rec model.Download, prevSeq uint64) {
+func (m *manager) replaceEntry(id int64, oldGID aria2.GID, rec model.Download, prevSeq uint64) {
 	m.mu.Lock()
 	seq := prevSeq
 	if seq == 0 {
-		if old, exists := m.entries[oldGID]; exists {
+		if old, exists := m.entries[id]; exists {
 			seq = old.Seq
-		} else if existing, exists := m.entries[rec.GID]; exists {
-			seq = existing.Seq
 		} else {
 			m.nextSeq++
 			seq = m.nextSeq
 		}
 	}
-	if oldGID != rec.GID {
-		delete(m.entries, oldGID)
+	if oldGID != 0 && oldGID != rec.GID {
+		delete(m.gidToID, oldGID)
 	}
-	if existing, exists := m.entries[rec.GID]; exists && oldGID != rec.GID {
-		// Preserve fresher live fields if an event already arrived for the new GID.
+	if rec.GID != 0 {
+		m.gidToID[rec.GID] = id
+	}
+	if existing, exists := m.entries[id]; exists && oldGID != rec.GID && rec.GID != 0 {
+		// Preserve fresher live fields if an event already arrived for the new ID.
 		existing.Seq = seq
-		m.entries[rec.GID] = existing
+		existing.GID = rec.GID
+		m.entries[id] = existing
 	} else {
-		m.entries[rec.GID] = entryFromRecord(rec, seq)
+		m.entries[id] = entryFromRecord(rec, seq)
 	}
 	snapshot := m.snapshotLocked()
 	onChange := m.onChange
@@ -633,11 +707,7 @@ func (m *manager) persistNew(
 	opts aria2.Options,
 	info aria2.DownloadInfo,
 	hasInfo bool,
-) {
-	if m.store == nil {
-		return
-	}
-
+) int64 {
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
 
@@ -660,9 +730,10 @@ func (m *manager) persistNew(
 	}
 
 	m.mu.Lock()
-	latest, exists := m.entries[gid]
+	id, exists := m.gidToID[gid]
+	latest, hasLatest := m.entries[id]
 	m.mu.Unlock()
-	if exists {
+	if exists && hasLatest {
 		rec.DisplayName = latest.DisplayName
 		rec.Status = latest.Status
 		rec.TotalLength = latest.TotalLength
@@ -680,13 +751,33 @@ func (m *manager) persistNew(
 		rec.NumFiles = info.NumFiles
 	}
 
+	if m.store == nil {
+		m.mu.Lock()
+		m.nextID++
+		id = m.nextID
+		m.mu.Unlock()
+		return id
+	}
+
 	err := m.store.Create(m.persistContext(), &rec)
 	if err != nil {
 		slog.Warn("failed to persist new download", "gid", gid, "error", err)
+		m.mu.Lock()
+		m.nextID++
+		id = m.nextID
+		m.mu.Unlock()
+		return id
 	}
+
+	m.mu.Lock()
+	if rec.ID > m.nextID {
+		m.nextID = rec.ID
+	}
+	m.mu.Unlock()
+	return rec.ID
 }
 
-func (m *manager) persistState(gid aria2.GID) {
+func (m *manager) persistState(id int64) {
 	if m.store == nil {
 		return
 	}
@@ -695,19 +786,19 @@ func (m *manager) persistState(gid aria2.GID) {
 	defer m.persistMu.Unlock()
 
 	m.mu.Lock()
-	entry, exists := m.entries[gid]
+	entry, exists := m.entries[id]
 	m.mu.Unlock()
 	if !exists {
 		return
 	}
 
-	err := m.store.UpdateStateByGID(m.persistContext(), gid, stateFromEntry(entry))
+	err := m.store.UpdateState(m.persistContext(), id, stateFromEntry(entry))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		slog.Warn("failed to persist download state", "gid", gid, "error", err)
+		slog.Warn("failed to persist download state", "id", id, "gid", entry.GID, "error", err)
 	}
 }
 
-func (m *manager) persistStatus(gid aria2.GID, status aria2.Status) {
+func (m *manager) persistStatus(id int64, status aria2.Status) {
 	if m.store == nil {
 		return
 	}
@@ -715,9 +806,9 @@ func (m *manager) persistStatus(gid aria2.GID, status aria2.Status) {
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
 
-	err := m.store.UpdateStatusByGID(m.persistContext(), gid, status)
+	err := m.store.UpdateStatus(m.persistContext(), id, status)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		slog.Warn("failed to persist download status", "gid", gid, "status", status, "error", err)
+		slog.Warn("failed to persist download status", "id", id, "status", status, "error", err)
 	}
 }
 
@@ -729,13 +820,14 @@ func (m *manager) persistContext() context.Context {
 }
 
 func mergeEntry(
+	id int64,
 	existing Entry,
 	exists bool,
 	gid aria2.GID,
 	seq uint64,
 	info aria2.DownloadInfo,
 ) Entry {
-	next := EntryFromInfo(gid, seq, info)
+	next := EntryFromInfo(id, gid, seq, info)
 	if exists && existing.DisplayName != "" {
 		// Preserve the last known name if aria2 returns an empty name, or if a
 		// torrent stops and BtMetaInfo().name is no longer available.
@@ -763,6 +855,7 @@ func stateFromEntry(e Entry) model.DownloadState {
 
 func entryFromRecord(rec model.Download, seq uint64) Entry {
 	return Entry{
+		ID:              rec.ID,
 		GID:             rec.GID,
 		Seq:             seq,
 		DisplayName:     rec.DisplayName,

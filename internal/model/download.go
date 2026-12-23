@@ -104,8 +104,8 @@ type DownloadStore interface {
 	List(ctx context.Context) ([]Download, error)
 	ListUnfinished(ctx context.Context) ([]Download, error)
 	Update(ctx context.Context, d *Download) error
-	UpdateStateByGID(ctx context.Context, gid aria2.GID, state DownloadState) error
-	UpdateStatusByGID(ctx context.Context, gid aria2.GID, status aria2.Status) error
+	UpdateState(ctx context.Context, id int64, state DownloadState) error
+	UpdateStatus(ctx context.Context, id int64, status aria2.Status) error
 }
 
 // NewDownloadStore creates a DownloadStore backed by conn.
@@ -257,10 +257,10 @@ func (s *downloadStore) Update(ctx context.Context, d *Download) error {
 	return requireAffected(res)
 }
 
-// UpdateStateByGID updates mutable progress and status fields for the download with gid.
-func (s *downloadStore) UpdateStateByGID(
+// UpdateState updates mutable progress and status fields for the download with id.
+func (s *downloadStore) UpdateState(
 	ctx context.Context,
-	gid aria2.GID,
+	id int64,
 	state DownloadState,
 ) error {
 	now := time.Now().UTC().UnixNano()
@@ -282,7 +282,7 @@ func (s *downloadStore) UpdateStateByGID(
 			updated_at = ?,
 			completed_at = COALESCE(completed_at, ?),
 			files = ?
-		WHERE gid = ?
+		WHERE id = ?
 	`,
 		state.DisplayName,
 		state.Status.String(),
@@ -294,7 +294,7 @@ func (s *downloadStore) UpdateStateByGID(
 		now,
 		completedAt,
 		state.Files,
-		gid.String(),
+		id,
 	)
 	if err != nil {
 		return fmt.Errorf("model: update download state: %w", err)
@@ -302,10 +302,10 @@ func (s *downloadStore) UpdateStateByGID(
 	return requireAffected(res)
 }
 
-// UpdateStatusByGID sets only the status (and updated_at/completed_at) of the download with gid.
-func (s *downloadStore) UpdateStatusByGID(
+// UpdateStatus sets only the status (and updated_at/completed_at) of the download with id.
+func (s *downloadStore) UpdateStatus(
 	ctx context.Context,
-	gid aria2.GID,
+	id int64,
 	status aria2.Status,
 ) error {
 	now := time.Now().UTC().UnixNano()
@@ -320,12 +320,12 @@ func (s *downloadStore) UpdateStatusByGID(
 			status = ?,
 			updated_at = ?,
 			completed_at = COALESCE(completed_at, ?)
-		WHERE gid = ?
+		WHERE id = ?
 	`,
 		status.String(),
 		now,
 		completedAt,
-		gid.String(),
+		id,
 	)
 	if err != nil {
 		return fmt.Errorf("model: update download status: %w", err)

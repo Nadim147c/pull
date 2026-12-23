@@ -56,7 +56,8 @@ func TestManagerUpsertOrderAndDiff(t *testing.T) {
 		wg:           sync.WaitGroup{},
 		mu:           sync.Mutex{},
 		nextSeq:      0,
-		entries:      make(map[aria2.GID]Entry),
+		entries:      make(map[int64]Entry),
+		gidToID:      make(map[aria2.GID]int64),
 		onChange: func(entries []Entry) {
 			mu.Lock()
 			snapshots = append(snapshots, entries)
@@ -66,34 +67,34 @@ func TestManagerUpsertOrderAndDiff(t *testing.T) {
 		closeErr:  nil,
 	}
 
-	// Upsert two downloads in reverse GID order to verify insertion order is preserved.
-	m.upsert(200, aria2.DownloadInfo{Status: aria2.StatusActive, DownloadSpeed: 1024})
-	m.upsert(100, aria2.DownloadInfo{Status: aria2.StatusWaiting})
+	// Upsert two downloads in reverse ID order to verify insertion order is preserved.
+	m.upsert(2, 200, aria2.DownloadInfo{Status: aria2.StatusActive, DownloadSpeed: 1024})
+	m.upsert(1, 100, aria2.DownloadInfo{Status: aria2.StatusWaiting})
 	// Identical update should not emit a duplicate notification.
-	m.upsert(200, aria2.DownloadInfo{Status: aria2.StatusActive, DownloadSpeed: 1024})
+	m.upsert(2, 200, aria2.DownloadInfo{Status: aria2.StatusActive, DownloadSpeed: 1024})
 	// Changed speed should emit an update preserving Seq=1.
-	m.upsert(200, aria2.DownloadInfo{Status: aria2.StatusActive, DownloadSpeed: 4096})
+	m.upsert(2, 200, aria2.DownloadInfo{Status: aria2.StatusActive, DownloadSpeed: 4096})
 
 	got := m.Snapshot()
 	if len(got) != 2 {
 		t.Fatalf("snapshot length = %d, want 2", len(got))
 	}
-	if got[0].GID != 200 || got[0].Seq != 1 || got[0].DownloadSpeed != 1024 {
-		t.Fatalf("first entry = %+v, want GID 200 Seq 1 Speed 4096", got[0])
+	if got[0].ID != 2 || got[0].GID != 200 || got[0].Seq != 1 || got[0].DownloadSpeed != 4096 {
+		t.Fatalf("first entry = %+v, want ID 2 GID 200 Seq 1 Speed 4096", got[0])
 	}
-	if got[1].GID != 100 || got[1].Seq != 2 {
-		t.Fatalf("second entry = %+v, want GID 100 Seq 2", got[1])
+	if got[1].ID != 1 || got[1].GID != 100 || got[1].Seq != 2 {
+		t.Fatalf("second entry = %+v, want ID 1 GID 100 Seq 2", got[1])
 	}
 
 	mu.Lock()
 	count := len(snapshots)
 	mu.Unlock()
-	if count != 2 {
-		t.Fatalf("notifications = %d, want 2 (duplicate upsert suppressed)", count)
+	if count != 4 {
+		t.Fatalf("notifications = %d, want 4 (duplicate upsert suppressed)", count)
 	}
 
-	m.remove(200)
-	if after := m.Snapshot(); len(after) != 1 || after[0].GID != 100 {
+	m.remove(2)
+	if after := m.Snapshot(); len(after) != 1 || after[0].ID != 1 || after[0].GID != 100 {
 		t.Fatalf("after remove: %+v", after)
 	}
 }
@@ -118,6 +119,7 @@ func TestSamePersistentState(t *testing.T) {
 	t.Parallel()
 
 	base := Entry{
+		ID:              1,
 		GID:             1,
 		Status:          aria2.StatusActive,
 		TotalLength:     100,
@@ -152,8 +154,9 @@ func TestMergeEntryDisplayName(t *testing.T) {
 	t.Parallel()
 
 	// Empty next name preserves existing name.
-	existing := Entry{GID: 1, Seq: 1, DisplayName: "file.zip", Status: aria2.StatusActive}
+	existing := Entry{ID: 1, GID: 1, Seq: 1, DisplayName: "file.zip", Status: aria2.StatusActive}
 	got := mergeEntry(
+		1,
 		existing,
 		true,
 		1,
@@ -166,6 +169,7 @@ func TestMergeEntryDisplayName(t *testing.T) {
 
 	// HTTP download updates display name when Content-Disposition arrives.
 	got = mergeEntry(
+		1,
 		existing,
 		true,
 		1,
@@ -177,13 +181,13 @@ func TestMergeEntryDisplayName(t *testing.T) {
 	}
 
 	// Stopped torrent preserves previously known torrent name instead of falling back to first file.
-	btExisting := Entry{GID: 2, Seq: 2, DisplayName: "my-torrent", Status: aria2.StatusActive}
+	btExisting := Entry{ID: 2, GID: 2, Seq: 2, DisplayName: "my-torrent", Status: aria2.StatusActive}
 	btInfo := aria2.DownloadInfo{
 		Status:      aria2.StatusComplete,
 		InfoHash:    make([]byte, 20),
 		DisplayName: "first-file.txt",
 	}
-	got = mergeEntry(btExisting, true, 2, 2, btInfo)
+	got = mergeEntry(2, btExisting, true, 2, 2, btInfo)
 	if got.DisplayName != "my-torrent" {
 		t.Fatalf("stopped torrent name: got %q, want %q", got.DisplayName, "my-torrent")
 	}
@@ -262,12 +266,12 @@ func TestManagerIntegration(t *testing.T) {
 	}
 
 	payloadURL := srv.URL + "/payload.bin"
-	gid, err := mgr.AddURI([]string{payloadURL}, aria2.Options{{"out", "payload.bin"}})
+	id, err := mgr.AddURI([]string{payloadURL}, aria2.Options{{"out", "payload.bin"}})
 	if err != nil {
 		t.Fatalf("AddURI: %v", err)
 	}
-	if gid.IsNull() {
-		t.Fatal("expected non-null GID")
+	if id == 0 {
+		t.Fatal("expected non-zero ID")
 	}
 
 	select {
@@ -292,10 +296,14 @@ func TestManagerIntegration(t *testing.T) {
 		t.Fatal("expected non-zero DownloadSpeed during active download")
 	}
 
-	persisted, err := store.GetByGID(ctx, gid)
+	persisted, err := store.GetByID(ctx, id)
 	if err != nil {
-		t.Fatalf("GetByGID persisted download: %v", err)
+		t.Fatalf("GetByID persisted download: %v", err)
 	}
+	if persisted.GID.IsNull() {
+		t.Fatal("expected non-null persisted GID")
+	}
+	gid := persisted.GID
 	if persisted.Status != aria2.StatusComplete {
 		t.Fatalf("persisted status = %v, want complete", persisted.Status)
 	}
@@ -347,7 +355,7 @@ func TestManagerIntegration(t *testing.T) {
 					}
 					continue
 				}
-				if e.GID != gid && e.GID != pausedRec.GID {
+				if e.ID != id && e.ID != pausedRec.ID {
 					select {
 					case restartedDone <- struct{}{}:
 					default:
@@ -387,28 +395,31 @@ func TestManagerIntegration(t *testing.T) {
 			snap,
 		)
 	}
-	if snap[0].GID != gid || snap[0].Status != aria2.StatusComplete ||
+	if snap[0].ID != id || snap[0].GID != gid || snap[0].Status != aria2.StatusComplete ||
 		snap[0].DisplayName != "payload.bin" {
 		t.Fatalf(
-			"snap[0] = %+v, want completed original GID %v with display name payload.bin",
+			"snap[0] = %+v, want completed original ID %d GID %v with display name payload.bin",
 			snap[0],
+			id,
 			gid,
 		)
 	}
-	if snap[1].GID != restarted.GID || snap[1].Status != aria2.StatusComplete ||
-		snap[1].DisplayName != "restarted.bin" {
+	if snap[1].ID != unfinishedRec.ID || snap[1].GID != restarted.GID ||
+		snap[1].Status != aria2.StatusComplete || snap[1].DisplayName != "restarted.bin" {
 		t.Fatalf(
-			"snap[1] = %+v, want completed restarted GID %v with display name restarted.bin",
+			"snap[1] = %+v, want completed restarted ID %d GID %v with display name restarted.bin",
 			snap[1],
+			unfinishedRec.ID,
 			restarted.GID,
 		)
 	}
-	if snap[2].GID != pausedRec.GID || snap[2].Status != aria2.StatusPaused {
-		t.Fatalf("snap[2] = %+v, want paused GID %v", snap[2], pausedRec.GID)
+	if snap[2].ID != pausedRec.ID || snap[2].GID != pausedRec.GID ||
+		snap[2].Status != aria2.StatusPaused {
+		t.Fatalf("snap[2] = %+v, want paused ID %d GID %v", snap[2], pausedRec.ID, pausedRec.GID)
 	}
 
 	// Unpause on a download not present in the aria2 session should restart it.
-	if unpauseErr := mgr2.Unpause(pausedRec.GID); unpauseErr != nil {
+	if unpauseErr := mgr2.Unpause(pausedRec.ID); unpauseErr != nil {
 		t.Fatalf("Unpause missing download: %v", unpauseErr)
 	}
 	select {
@@ -425,8 +436,8 @@ func TestManagerIntegration(t *testing.T) {
 	}
 
 	// Restart should return an error when record does not exist or has no URIs.
-	if restartErr := mgr2.Restart(0xdeadbeef00009999); !errors.Is(restartErr, sql.ErrNoRows) {
-		t.Fatalf("Restart unknown GID error = %v, want sql.ErrNoRows", restartErr)
+	if restartErr := mgr2.Restart(999999); !errors.Is(restartErr, sql.ErrNoRows) {
+		t.Fatalf("Restart unknown ID error = %v, want sql.ErrNoRows", restartErr)
 	}
 	emptyURIRec := model.Download{
 		GID:    0xdeadbeef00000004,
@@ -435,7 +446,7 @@ func TestManagerIntegration(t *testing.T) {
 	if createErr := store.Create(ctx, &emptyURIRec); createErr != nil {
 		t.Fatalf("store.Create(emptyURI): %v", createErr)
 	}
-	if restartErr := mgr2.Restart(emptyURIRec.GID); !errors.Is(restartErr, ErrEmptyURI) {
+	if restartErr := mgr2.Restart(emptyURIRec.ID); !errors.Is(restartErr, ErrEmptyURI) {
 		t.Fatalf("Restart empty URI error = %v, want ErrEmptyURI", restartErr)
 	}
 	failedRec, err := store.GetByID(ctx, emptyURIRec.ID)
@@ -447,7 +458,7 @@ func TestManagerIntegration(t *testing.T) {
 	}
 
 	// Restart on an existing download replaces its GID while preserving list order.
-	if restartErr := mgr2.Restart(restarted.GID); restartErr != nil {
+	if restartErr := mgr2.Restart(unfinishedRec.ID); restartErr != nil {
 		t.Fatalf("Restart existing download: %v", restartErr)
 	}
 	restartedAgain, err := store.GetByID(ctx, unfinishedRec.ID)
@@ -458,9 +469,11 @@ func TestManagerIntegration(t *testing.T) {
 		t.Fatalf("expected Restart to assign a new GID, still %v", restartedAgain.GID)
 	}
 	snapAfterRestart := mgr2.Snapshot()
-	if len(snapAfterRestart) < 2 || snapAfterRestart[1].GID != restartedAgain.GID {
+	if len(snapAfterRestart) < 2 || snapAfterRestart[1].ID != unfinishedRec.ID ||
+		snapAfterRestart[1].GID != restartedAgain.GID {
 		t.Fatalf(
-			"expected restarted entry at index 1 with GID %v, got %+v",
+			"expected restarted entry at index 1 with ID %d GID %v, got %+v",
+			unfinishedRec.ID,
 			restartedAgain.GID,
 			snapAfterRestart,
 		)

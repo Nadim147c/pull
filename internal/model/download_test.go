@@ -73,8 +73,8 @@ func TestDownloadStoreCRUD(t *testing.T) {
 		t.Fatal("expected error inserting duplicate GID")
 	}
 
-	// UpdateStateByGID marks completion and sets CompletedAt once.
-	err = store.UpdateStateByGID(ctx, rec.GID, DownloadState{
+	// UpdateState marks completion and sets CompletedAt once.
+	err = store.UpdateState(ctx, rec.ID, DownloadState{
 		DisplayName:     "renamed-a.zip",
 		Status:          aria2.StatusComplete,
 		TotalLength:     10 * unit.MiB,
@@ -84,7 +84,7 @@ func TestDownloadStoreCRUD(t *testing.T) {
 		NumFiles:        1,
 	})
 	if err != nil {
-		t.Fatalf("UpdateStateByGID: %v", err)
+		t.Fatalf("UpdateState: %v", err)
 	}
 	completed, err := store.GetByID(ctx, rec.ID)
 	if err != nil {
@@ -104,15 +104,15 @@ func TestDownloadStoreCRUD(t *testing.T) {
 	}
 	firstCompletedAt := *completed.CompletedAt
 
-	// Calling UpdateStateByGID again preserves original CompletedAt.
-	if err := store.UpdateStateByGID(ctx, rec.GID, DownloadState{
+	// Calling UpdateState again preserves original CompletedAt.
+	if err := store.UpdateState(ctx, rec.ID, DownloadState{
 		Status:          aria2.StatusComplete,
 		TotalLength:     10 * unit.MiB,
 		CompletedLength: 10 * unit.MiB,
 		Dir:             "/tmp/downloads",
 		NumFiles:        1,
 	}); err != nil {
-		t.Fatalf("second UpdateStateByGID: %v", err)
+		t.Fatalf("second UpdateState: %v", err)
 	}
 	again, err := store.GetByID(ctx, rec.ID)
 	if err != nil {
@@ -122,9 +122,9 @@ func TestDownloadStoreCRUD(t *testing.T) {
 		t.Fatalf("CompletedAt changed: got %v, want %v", again.CompletedAt, firstCompletedAt)
 	}
 
-	// UpdateStatusByGID updates status cleanly.
-	if err := store.UpdateStatusByGID(ctx, rec.GID, aria2.StatusRemoved); err != nil {
-		t.Fatalf("UpdateStatusByGID: %v", err)
+	// UpdateStatus updates status cleanly.
+	if err := store.UpdateStatus(ctx, rec.ID, aria2.StatusRemoved); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
 	}
 	removed, err := store.GetByID(ctx, rec.ID)
 	if err != nil {
@@ -230,7 +230,7 @@ func TestDownloadStoreNotFoundErrors(t *testing.T) {
 	if err := store.Update(ctx, &Download{ID: 999, GID: 999}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("Update err = %v, want sql.ErrNoRows", err)
 	}
-	if err := store.UpdateStateByGID(
+	if err := store.UpdateState(
 		ctx,
 		999,
 		DownloadState{Status: aria2.StatusPaused},
@@ -238,9 +238,9 @@ func TestDownloadStoreNotFoundErrors(t *testing.T) {
 		err,
 		sql.ErrNoRows,
 	) {
-		t.Fatalf("UpdateStateByGID err = %v, want sql.ErrNoRows", err)
+		t.Fatalf("UpdateState err = %v, want sql.ErrNoRows", err)
 	}
-	if err := store.UpdateStatusByGID(
+	if err := store.UpdateStatus(
 		ctx,
 		999,
 		aria2.StatusRemoved,
@@ -248,7 +248,7 @@ func TestDownloadStoreNotFoundErrors(t *testing.T) {
 		err,
 		sql.ErrNoRows,
 	) {
-		t.Fatalf("UpdateStatusByGID err = %v, want sql.ErrNoRows", err)
+		t.Fatalf("UpdateStatus err = %v, want sql.ErrNoRows", err)
 	}
 	if err := store.Delete(ctx, 999); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("Delete err = %v, want sql.ErrNoRows", err)

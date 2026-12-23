@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"fmt"
 	"image/color"
 	"log/slog"
 	"strings"
@@ -74,15 +75,17 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	})
 
 	ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
+		e := entry.Peek()
+
 		m.Item("Restart").Icon(icons.MenuIcon("restart_alt-fill", color.White)).OnClick(func() {
-			restartDownload(ui.Current(), mgr, entry.Peek().GID)
+			restartDownload(mgr, e)
 		})
 	}).Children(func() {
 		ui.Button("").
 			Disabled(done).
 			Style(actionButtonStyle).
 			OnClick(func() {
-				toggleDownload(ui.Current(), mgr, entry.Peek())
+				toggleDownload(mgr, entry.Peek())
 			}).
 			Children(func() {
 				ui.Dynamic(func() {
@@ -154,33 +157,35 @@ func shortest(paths []string) string {
 	return best
 }
 
-func toggleDownload(c *ui.Context, mgr downloader.Manager, e downloader.Entry) {
+func toggleDownload(mgr downloader.Manager, e downloader.Entry) {
+	c := ui.Current()
 	if e.Status == aria2.StatusActive {
-		err := mgr.Pause(e.GID, false)
+		err := mgr.Pause(e.ID, false)
 		if err != nil {
-			c.Toast("failed to pause " + e.GID.String())
-			slog.Error("failed to pause download", "gid", e.GID, "error", err)
+			c.Toast(fmt.Sprintf("failed to pause %d", e.ID))
+			slog.Error("failed to pause download", "id", e.ID, "error", err)
 			return
 		}
-		slog.Info("paused download", "gid", e.GID)
+		slog.Info("paused download", "gid", e.ID)
 		return
 	}
 
-	err := mgr.Unpause(e.GID)
+	err := mgr.Unpause(e.ID)
 	if err != nil {
-		c.Toast("failed to unpause " + e.GID.String())
-		slog.Error("failed to unpause download", "gid", e.GID, "error", err)
+		c.Toast(fmt.Sprintf("failed to unpause %d", e.ID))
+		slog.Error("failed to unpause download", "id", e.ID, "error", err)
 		return
 	}
-	slog.Info("unpaused download", "gid", e.GID)
+	slog.Info("unpaused download", "id", e.GID)
 }
 
-func restartDownload(c *ui.Context, mgr downloader.Manager, gid aria2.GID) {
-	err := mgr.Restart(gid)
+func restartDownload(mgr downloader.Manager, e downloader.Entry) {
+	c := ui.Current()
+	err := mgr.Restart(e.ID)
 	if err != nil {
-		c.Toast("failed to restart " + gid.String())
-		slog.Error("failed to restart download", "gid", gid, "error", err)
+		c.Toast(fmt.Sprintf("failed to restart %d", e.ID))
+		slog.Error("failed to restart download", "id", e.ID, "error", err)
 		return
 	}
-	slog.Info("restarted download", "gid", gid)
+	slog.Info("restarted download", "id", e.ID)
 }
