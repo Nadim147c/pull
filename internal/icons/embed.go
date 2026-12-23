@@ -18,7 +18,7 @@ var FS embed.FS
 
 func selectColor(colors []color.Color) color.Color {
 	if len(colors) == 0 {
-		return theme.Load().OnBackground
+		return theme.Color(theme.OnBackground())
 	}
 	return colors[0]
 }

@@ -8,6 +8,7 @@ import (
 
 	"pull/internal/aria2"
 	"pull/internal/downloader"
+	"pull/internal/theme"
 	"pull/internal/widget"
 
 	"github.com/egoist/mygo"
@@ -69,6 +70,7 @@ func (a *App) Close() {
 
 // View renders the main window content.
 func (a *App) View() {
+	theme.Use()
 	c := ui.Current()
 	a.setPostIfUnset(c.Post)
 

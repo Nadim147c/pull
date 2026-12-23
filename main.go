@@ -13,7 +13,6 @@ import (
 	"pull/internal/db"
 	"pull/internal/downloader"
 	"pull/internal/model"
-	"pull/internal/theme"
 
 	"github.com/adrg/xdg"
 	"github.com/egoist/mygo"
@@ -64,14 +63,8 @@ func run() error {
 	}()
 
 	application := app.New(mgr)
-	stopThemeUpdate := mygo.Theme.OnUpdated(func() {
-		p := mygo.Theme.Preferences()
-		theme.Generate(p.Accent, mygo.Theme.IsDark())
-	})
 
 	mygo.App.WhenReady(func() {
-		p := mygo.Theme.Preferences()
-		theme.Generate(p.Accent, mygo.Theme.IsDark())
 		win := mygo.NewWindow(
 			mygo.WindowOptions{ //nolint:exhaustruct_v5 // WindowOptions has many optional platform fields.
 				Title:     "Pull Download Manager",
@@ -89,7 +82,6 @@ func run() error {
 	})
 
 	mygo.App.OnQuit(func() {
-		stopThemeUpdate()
 		closeErr := mgr.Close()
 		if closeErr != nil {
 			slog.Error("failed to close download manager", "error", closeErr)

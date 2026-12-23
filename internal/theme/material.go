@@ -2,209 +2,170 @@ package theme
 
 import (
 	"image/color"
-	"sync"
 
 	"github.com/Nadim147c/material/v3"
 	mc "github.com/Nadim147c/material/v3/color"
-	"github.com/Nadim147c/material/v3/num"
-	"github.com/egoist/mygo/style"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
-type Color struct {
-	style.Color
+var fallback = color.NRGBA{G: 255, A: 255} //nolint
+
+type schemes struct{ light, dark *material.Colors }
+
+var current = ui.NewSignal(schemes{})
+
+func Use() {
+	c := ui.Current()
+	ui.Watch(c.Preferences, func(p, _ ui.Preferences) {
+		seed := fallback
+		if a := p.Accent; a.IsSet() {
+			seed = color.NRGBA{R: a.R, G: a.G, B: a.B, A: 255}
+		}
+		next := schemes{generate(seed, false), generate(seed, true)}
+		current.Set(next)
+
+		p.Accent = s.Color{}
+		c.SetThemes(
+			uiTheme(ui.LightTheme(), next.light).WithPreferences(p),
+			uiTheme(ui.DarkTheme(), next.dark).WithPreferences(p),
+		)
+	})
 }
 
-var _ color.Color = (*Color)(nil)
-
-func (c Color) ARGB() mc.ARGB {
-	return mc.ARGBFromInterface(c)
-}
-
-func (c Color) RGBA() (uint32, uint32, uint32, uint32) {
-	r, g, b, a := c.R, c.G, c.B, c.A
-	// Convert from 8-bit to 16-bit by scaling: v * 0x101 == v * 257
-	const m = 0x101
-	return uint32(r) * m, uint32(g) * m, uint32(b) * m, uint32(a) * m
-}
-
-func blend(a, b mc.OkLab, t float64) mc.OkLab {
-	return mc.OkLab{
-		L: num.Lerp(a.L, b.L, t),
-		A: num.Lerp(a.A, b.A, t),
-		B: num.Lerp(a.B, b.B, t),
+func Role(pick func(*material.Colors) mc.ARGB) func() s.Color {
+	return func() s.Color {
+		sch := current.Get()
+		m := sch.light
+		if ui.Current().Theme().Dark {
+			m = sch.dark
+		}
+		if m == nil {
+			return s.Palette.Text
+		}
+		return rgb(pick(m))
 	}
 }
 
-func Mix(a, b Color, t float64) Color {
-	from := mc.ARGBFromInterface(a).ToOkLab()
-	to := mc.ARGBFromInterface(b).ToOkLab()
-	return convert(blend(from, to, t).ToARGB())
-}
-
-type Colors struct {
-	Background              Color
-	Error                   Color
-	ErrorContainer          Color
-	ErrorDim                Color
-	InverseOnSurface        Color
-	InversePrimary          Color
-	InverseSurface          Color
-	OnBackground            Color
-	OnError                 Color
-	OnErrorContainer        Color
-	OnPrimary               Color
-	OnPrimaryContainer      Color
-	OnPrimaryFixed          Color
-	OnPrimaryFixedVariant   Color
-	OnSecondary             Color
-	OnSecondaryContainer    Color
-	OnSecondaryFixed        Color
-	OnSecondaryFixedVariant Color
-	OnSurface               Color
-	OnSurfaceVariant        Color
-	OnTertiary              Color
-	OnTertiaryContainer     Color
-	OnTertiaryFixed         Color
-	OnTertiaryFixedVariant  Color
-	Outline                 Color
-	OutlineVariant          Color
-	Primary                 Color
-	PrimaryContainer        Color
-	PrimaryDim              Color
-	PrimaryFixed            Color
-	PrimaryFixedDim         Color
-	Scrim                   Color
-	Secondary               Color
-	SecondaryContainer      Color
-	SecondaryDim            Color
-	SecondaryFixed          Color
-	SecondaryFixedDim       Color
-	Shadow                  Color
-	Surface                 Color
-	SurfaceBright           Color
-	SurfaceContainer        Color
-	SurfaceContainerHigh    Color
-	SurfaceContainerHighest Color
-	SurfaceContainerLow     Color
-	SurfaceContainerLowest  Color
-	SurfaceDim              Color
-	SurfaceTint             Color
-	SurfaceVariant          Color
-	Tertiary                Color
-	TertiaryContainer       Color
-	TertiaryDim             Color
-	TertiaryFixed           Color
-	TertiaryFixedDim        Color
+func Color(s s.Color) color.Color {
+	return mc.NewARGB(s.A, s.R, s.G, s.B)
 }
 
 var (
-	mu     sync.RWMutex
-	colors Colors
+	Background            = Role(func(m *material.Colors) mc.ARGB { return m.Background })
+	Error                 = Role(func(m *material.Colors) mc.ARGB { return m.Error })
+	ErrorContainer        = Role(func(m *material.Colors) mc.ARGB { return m.ErrorContainer })
+	ErrorDim              = Role(func(m *material.Colors) mc.ARGB { return m.ErrorDim })
+	InverseOnSurface      = Role(func(m *material.Colors) mc.ARGB { return m.InverseOnSurface })
+	InversePrimary        = Role(func(m *material.Colors) mc.ARGB { return m.InversePrimary })
+	InverseSurface        = Role(func(m *material.Colors) mc.ARGB { return m.InverseSurface })
+	OnBackground          = Role(func(m *material.Colors) mc.ARGB { return m.OnBackground })
+	OnError               = Role(func(m *material.Colors) mc.ARGB { return m.OnError })
+	OnErrorContainer      = Role(func(m *material.Colors) mc.ARGB { return m.OnErrorContainer })
+	OnPrimary             = Role(func(m *material.Colors) mc.ARGB { return m.OnPrimary })
+	OnPrimaryContainer    = Role(func(m *material.Colors) mc.ARGB { return m.OnPrimaryContainer })
+	OnPrimaryFixed        = Role(func(m *material.Colors) mc.ARGB { return m.OnPrimaryFixed })
+	OnPrimaryFixedVariant = Role(
+		func(m *material.Colors) mc.ARGB { return m.OnPrimaryFixedVariant },
+	)
+	OnSecondary          = Role(func(m *material.Colors) mc.ARGB { return m.OnSecondary })
+	OnSecondaryContainer = Role(
+		func(m *material.Colors) mc.ARGB { return m.OnSecondaryContainer },
+	)
+	OnSecondaryFixed        = Role(func(m *material.Colors) mc.ARGB { return m.OnSecondaryFixed })
+	OnSecondaryFixedVariant = Role(
+		func(m *material.Colors) mc.ARGB { return m.OnSecondaryFixedVariant },
+	)
+	OnSurface           = Role(func(m *material.Colors) mc.ARGB { return m.OnSurface })
+	OnSurfaceVariant    = Role(func(m *material.Colors) mc.ARGB { return m.OnSurfaceVariant })
+	OnTertiary          = Role(func(m *material.Colors) mc.ARGB { return m.OnTertiary })
+	OnTertiaryContainer = Role(
+		func(m *material.Colors) mc.ARGB { return m.OnTertiaryContainer },
+	)
+	OnTertiaryFixed        = Role(func(m *material.Colors) mc.ARGB { return m.OnTertiaryFixed })
+	OnTertiaryFixedVariant = Role(
+		func(m *material.Colors) mc.ARGB { return m.OnTertiaryFixedVariant },
+	)
+	Outline              = Role(func(m *material.Colors) mc.ARGB { return m.Outline })
+	OutlineVariant       = Role(func(m *material.Colors) mc.ARGB { return m.OutlineVariant })
+	Primary              = Role(func(m *material.Colors) mc.ARGB { return m.Primary })
+	PrimaryContainer     = Role(func(m *material.Colors) mc.ARGB { return m.PrimaryContainer })
+	PrimaryDim           = Role(func(m *material.Colors) mc.ARGB { return m.PrimaryDim })
+	PrimaryFixed         = Role(func(m *material.Colors) mc.ARGB { return m.PrimaryFixed })
+	PrimaryFixedDim      = Role(func(m *material.Colors) mc.ARGB { return m.PrimaryFixedDim })
+	Scrim                = Role(func(m *material.Colors) mc.ARGB { return m.Scrim })
+	Secondary            = Role(func(m *material.Colors) mc.ARGB { return m.Secondary })
+	SecondaryContainer   = Role(func(m *material.Colors) mc.ARGB { return m.SecondaryContainer })
+	SecondaryDim         = Role(func(m *material.Colors) mc.ARGB { return m.SecondaryDim })
+	SecondaryFixed       = Role(func(m *material.Colors) mc.ARGB { return m.SecondaryFixed })
+	SecondaryFixedDim    = Role(func(m *material.Colors) mc.ARGB { return m.SecondaryFixedDim })
+	Shadow               = Role(func(m *material.Colors) mc.ARGB { return m.Shadow })
+	Surface              = Role(func(m *material.Colors) mc.ARGB { return m.Surface })
+	SurfaceBright        = Role(func(m *material.Colors) mc.ARGB { return m.SurfaceBright })
+	SurfaceContainer     = Role(func(m *material.Colors) mc.ARGB { return m.SurfaceContainer })
+	SurfaceContainerHigh = Role(
+		func(m *material.Colors) mc.ARGB { return m.SurfaceContainerHigh },
+	)
+	SurfaceContainerHighest = Role(
+		func(m *material.Colors) mc.ARGB { return m.SurfaceContainerHighest },
+	)
+	SurfaceContainerLow = Role(
+		func(m *material.Colors) mc.ARGB { return m.SurfaceContainerLow },
+	)
+	SurfaceContainerLowest = Role(
+		func(m *material.Colors) mc.ARGB { return m.SurfaceContainerLowest },
+	)
+	SurfaceDim        = Role(func(m *material.Colors) mc.ARGB { return m.SurfaceDim })
+	SurfaceTint       = Role(func(m *material.Colors) mc.ARGB { return m.SurfaceTint })
+	SurfaceVariant    = Role(func(m *material.Colors) mc.ARGB { return m.SurfaceVariant })
+	Tertiary          = Role(func(m *material.Colors) mc.ARGB { return m.Tertiary })
+	TertiaryContainer = Role(func(m *material.Colors) mc.ARGB { return m.TertiaryContainer })
+	TertiaryDim       = Role(func(m *material.Colors) mc.ARGB { return m.TertiaryDim })
+	TertiaryFixed     = Role(func(m *material.Colors) mc.ARGB { return m.TertiaryFixed })
+	TertiaryFixedDim  = Role(func(m *material.Colors) mc.ARGB { return m.TertiaryFixedDim })
 )
 
-func init() {
-	Generate(mc.ARGBFromHexMust("#00ff00"), true)
-}
-
-func Load() Colors {
-	mu.RLock()
-	defer mu.RUnlock()
-	return colors
-}
-
-func convert(c mc.ARGB) Color {
-	return Color{
-		Color: style.RGB(c.Red(), c.Green(), c.Blue()),
-	}
-}
-
-func Generate(c color.Color, dark bool) Colors {
-	p, _ := material.Generate(
-		material.FromColor(c),
+func generate(seed color.Color, dark bool) *material.Colors {
+	m, err := material.Generate(
+		material.FromColor(seed),
 		material.WithVariant(material.VariantTonalSpot),
 		material.WithVersion(material.Version2025),
 		material.WithDark(dark),
 	)
-	mu.Lock()
-	defer mu.Unlock()
-	colors = Colors{
-		Background:              convert(p.Background),
-		Error:                   convert(p.Error),
-		ErrorContainer:          convert(p.ErrorContainer),
-		ErrorDim:                convert(p.ErrorDim),
-		InverseOnSurface:        convert(p.InverseOnSurface),
-		InversePrimary:          convert(p.InversePrimary),
-		InverseSurface:          convert(p.InverseSurface),
-		OnBackground:            convert(p.OnBackground),
-		OnError:                 convert(p.OnError),
-		OnErrorContainer:        convert(p.OnErrorContainer),
-		OnPrimary:               convert(p.OnPrimary),
-		OnPrimaryContainer:      convert(p.OnPrimaryContainer),
-		OnPrimaryFixed:          convert(p.OnPrimaryFixed),
-		OnPrimaryFixedVariant:   convert(p.OnPrimaryFixedVariant),
-		OnSecondary:             convert(p.OnSecondary),
-		OnSecondaryContainer:    convert(p.OnSecondaryContainer),
-		OnSecondaryFixed:        convert(p.OnSecondaryFixed),
-		OnSecondaryFixedVariant: convert(p.OnSecondaryFixedVariant),
-		OnSurface:               convert(p.OnSurface),
-		OnSurfaceVariant:        convert(p.OnSurfaceVariant),
-		OnTertiary:              convert(p.OnTertiary),
-		OnTertiaryContainer:     convert(p.OnTertiaryContainer),
-		OnTertiaryFixed:         convert(p.OnTertiaryFixed),
-		OnTertiaryFixedVariant:  convert(p.OnTertiaryFixedVariant),
-		Outline:                 convert(p.Outline),
-		OutlineVariant:          convert(p.OutlineVariant),
-		Primary:                 convert(p.Primary),
-		PrimaryContainer:        convert(p.PrimaryContainer),
-		PrimaryDim:              convert(p.PrimaryDim),
-		PrimaryFixed:            convert(p.PrimaryFixed),
-		PrimaryFixedDim:         convert(p.PrimaryFixedDim),
-		Scrim:                   convert(p.Scrim),
-		Secondary:               convert(p.Secondary),
-		SecondaryContainer:      convert(p.SecondaryContainer),
-		SecondaryDim:            convert(p.SecondaryDim),
-		SecondaryFixed:          convert(p.SecondaryFixed),
-		SecondaryFixedDim:       convert(p.SecondaryFixedDim),
-		Shadow:                  convert(p.Shadow),
-		Surface:                 convert(p.Surface),
-		SurfaceBright:           convert(p.SurfaceBright),
-		SurfaceContainer:        convert(p.SurfaceContainer),
-		SurfaceContainerHigh:    convert(p.SurfaceContainerHigh),
-		SurfaceContainerHighest: convert(p.SurfaceContainerHighest),
-		SurfaceContainerLow:     convert(p.SurfaceContainerLow),
-		SurfaceContainerLowest:  convert(p.SurfaceContainerLowest),
-		SurfaceDim:              convert(p.SurfaceDim),
-		SurfaceTint:             convert(p.SurfaceTint),
-		SurfaceVariant:          convert(p.SurfaceVariant),
-		Tertiary:                convert(p.Tertiary),
-		TertiaryContainer:       convert(p.TertiaryContainer),
-		TertiaryDim:             convert(p.TertiaryDim),
-		TertiaryFixed:           convert(p.TertiaryFixed),
-		TertiaryFixedDim:        convert(p.TertiaryFixedDim),
+	if err != nil {
+		panic("theme: " + err.Error())
 	}
+	return m
+}
 
-	style.Palette = style.Colors{
-		Background:     colors.Background.Color,
-		Surface:        colors.SurfaceContainer.Color,
-		SurfaceHover:   colors.SurfaceContainerHigh.Color,
-		SurfacePressed: colors.SurfaceContainerHighest.Color,
-		Border:         colors.OutlineVariant.Color,
-		Text:           colors.OnSurface.Color,
-		TextMuted:      colors.OnSurfaceVariant.Color,
-		Accent:         colors.Primary.Color,
-		AccentHover:    colors.PrimaryDim.Color,
-		AccentPressed:  colors.PrimaryContainer.Color,
-		AccentText:     colors.OnPrimary.Color,
-		Danger:         colors.Error.Color,
-		Warning:        colors.Tertiary.Color,
-		Success:        colors.Secondary.Color,
-		Selection:      colors.PrimaryContainer.Color,
-		Focus:          colors.Primary.Color,
-		Scrollbar:      colors.OutlineVariant.Color,
-		BorderStrong:   colors.Outline.Color,
-		Inverse:        colors.InverseSurface.Color,
-		InverseText:    colors.InverseOnSurface.Color,
-	}
+func rgb(c mc.ARGB) s.Color { return s.RGB(c.Red(), c.Green(), c.Blue()) }
 
-	return colors
+func uiTheme(base *ui.Theme, m *material.Colors) *ui.Theme {
+	t := *base
+
+	t.Background = rgb(m.Background)
+	t.Surface = rgb(m.SurfaceContainer)
+	t.SurfaceHover = rgb(m.SurfaceContainerHigh)
+	t.SurfacePressed = rgb(m.SurfaceContainerHighest)
+	t.Border = rgb(m.OutlineVariant)
+	t.BorderStrong = rgb(m.Outline)
+	t.Text = rgb(m.OnSurface)
+	t.TextMuted = rgb(m.OnSurfaceVariant)
+
+	t.Accent = rgb(m.Primary)
+	t.AccentText = rgb(m.OnPrimary)
+	t.AccentHover = t.Accent.Mix(t.AccentText, 0.08)
+	t.AccentPressed = t.Accent.Mix(t.AccentText, 0.12)
+
+	t.Danger = rgb(m.Error)
+	t.Warning = rgb(m.Error).Mix(rgb(m.Tertiary), 0.5)
+	t.Success = rgb(m.Secondary)
+
+	t.Selection = rgb(m.Primary).Alpha(0.3)
+	t.Focus = rgb(m.Primary).Alpha(0.6)
+	t.Scrollbar = rgb(m.Outline).Alpha(0.6)
+	t.Inverse = rgb(m.InverseSurface)
+	t.InverseText = rgb(m.InverseOnSurface)
+
+	return &t
 }
