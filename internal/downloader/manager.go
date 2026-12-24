@@ -361,7 +361,17 @@ func (m *manager) handleEvent(s *aria2.Session, event aria2.Event, gid aria2.GID
 			}
 			return
 		}
-		slog.Warn("failed to read download info on event", "id", id, "gid", gid, "event", event, "error", err)
+		slog.Warn(
+			"failed to read download info on event",
+			"id",
+			id,
+			"gid",
+			gid,
+			"event",
+			event,
+			"error",
+			err,
+		)
 		return
 	}
 

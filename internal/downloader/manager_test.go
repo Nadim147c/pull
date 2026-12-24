@@ -181,7 +181,13 @@ func TestMergeEntryDisplayName(t *testing.T) {
 	}
 
 	// Stopped torrent preserves previously known torrent name instead of falling back to first file.
-	btExisting := Entry{ID: 2, GID: 2, Seq: 2, DisplayName: "my-torrent", Status: aria2.StatusActive}
+	btExisting := Entry{
+		ID:          2,
+		GID:         2,
+		Seq:         2,
+		DisplayName: "my-torrent",
+		Status:      aria2.StatusActive,
+	}
 	btInfo := aria2.DownloadInfo{
 		Status:      aria2.StatusComplete,
 		InfoHash:    make([]byte, 20),
