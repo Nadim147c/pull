@@ -2,8 +2,8 @@ package widget
 
 import (
 	"fmt"
-	"image/color"
 	"log/slog"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,8 +13,11 @@ import (
 	"pull/internal/mathops"
 	"pull/internal/theme"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 var (
@@ -90,9 +93,22 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
 		e := entry.Peek()
 
-		m.Item("Restart").Icon(icons.MenuIcon("restart_alt-fill", color.White)).OnClick(func() {
+		m.Item("Restart").Icon(icons.MenuIcon("restart_alt-fill")).OnClick(func() {
 			restartDownload(mgr, e)
 		})
+		m.Item("Open " + directoryAlias(cases.Title(language.AmericanEnglish))).
+			Icon(icons.MenuIcon("folder-fill")).
+			OnClick(func() {
+				p := shortest(e.Files)
+				if p != "" {
+					mygo.Shell.ShowItemInFolder(p)
+				} else {
+					err := mygo.Shell.OpenPath(e.Dir)
+					if err != nil {
+						slog.Error("failed to open path", "error", err)
+					}
+				}
+			})
 	}).Children(func() {
 		ui.Button("").
 			Disabled(done).
@@ -251,4 +267,13 @@ func formatDuration(d time.Duration) string {
 		return sign + strings.Join(parts, " ")
 	}
 	return "0s"
+}
+
+func directoryAlias(c cases.Caser) string {
+	switch runtime.GOOS {
+	case "windows":
+		return c.String("folder")
+	default:
+		return c.String("directory")
+	}
 }
