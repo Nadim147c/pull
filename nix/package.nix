@@ -63,7 +63,7 @@ buildGoModule (finalAttrs: {
     liba2w = stdenv.mkDerivation {
       pname = "${finalAttrs.pname}-liba2w";
       inherit (finalAttrs) version;
-      src = "${finalAttrs.src}/internal/aria2/wrapper";
+      src = ../internal/aria2/wrapper;
       dontUnpack = true;
       nativeBuildInputs = [ pkg-config ];
       buildInputs = [ aria2 ];
