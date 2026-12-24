@@ -23,13 +23,13 @@ type fakeService struct {
 	addCh    chan struct{}
 }
 
-func (*fakeService) Close() error                           { return nil }
-func (*fakeService) Pause(gid aria2.GID, force bool) error  { panic("Unimplemented") }
-func (*fakeService) Remove(gid aria2.GID, force bool) error { panic("Unimplemented") }
-func (*fakeService) Restart(gid aria2.GID) error            { panic("Unimplemented") }
-func (*fakeService) Unpause(gid aria2.GID) error            { panic("Unimplemented") }
+func (*fakeService) Close() error                      { return nil }
+func (*fakeService) Pause(id int64, force bool) error  { panic("Unimplemented") }
+func (*fakeService) Remove(id int64, force bool) error { panic("Unimplemented") }
+func (*fakeService) Restart(id int64) error            { panic("Unimplemented") }
+func (*fakeService) Unpause(id int64) error            { panic("Unimplemented") }
 
-func (f *fakeService) AddURI(uris []string, _ aria2.Options) (aria2.GID, error) {
+func (f *fakeService) AddURI(uris []string, _ aria2.Options) (int64, error) {
 	f.mu.Lock()
 	f.added = append(f.added, slices.Clone(uris))
 	err := f.addErr
@@ -43,7 +43,7 @@ func (f *fakeService) AddURI(uris []string, _ aria2.Options) (aria2.GID, error) 
 	if err != nil {
 		return 0, err
 	}
-	return aria2.GID(1), nil
+	return 1, nil
 }
 
 func (f *fakeService) Snapshot() []downloader.Entry {
