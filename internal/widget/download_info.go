@@ -23,29 +23,42 @@ import (
 var (
 	rowStyle = s.Of(
 		s.Width(s.Fill),
-		s.Padding(8, 10),
-		s.Radius(6),
+		s.Padding(14, 16),
+		s.Radius(10),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
-		s.Gap(10),
+		s.Gap(16),
 		s.Align(s.Center),
 	)
-	actionButtonStyle = s.Of(s.Width(32), s.Height(32), s.Padding(0), s.NoShrink(true))
-	heroColumnStyle   = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(2))
-	nameStyle         = s.Of(s.FontWeight(s.Medium), s.MaxLines(1))
-	detailStyle       = s.Of(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.MaxLines(1))
-	statusStyle       = s.Of(s.NoShrink(true), s.NoWrap(true), s.MaxLines(1))
 
-	progressColumnStyle = s.Of(s.Width(200), s.Gap(5))
-	timeColumnStyle     = s.Of(s.Gap(5))
-	progressRowStyle    = s.Of(s.NoShrink(true), s.Gap(2), s.Align(s.Center))
+	metaColumnStyle  = s.Of(s.Grow(1), s.MinWidth(0), s.Gap(4))
+	titleRowStyle    = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.MinWidth(0))
+	nameStyle        = s.Of(s.FontWeight(s.Semibold), s.FontSize(14), s.MaxLines(1), s.MinWidth(0))
+	detailStyle      = s.Of(s.TextColor(s.Palette.TextMuted), s.FontSize(12), s.MaxLines(1))
+	statusBadgeStyle = s.Of(
+		s.NoShrink(true),
+		s.NoWrap(true),
+		s.MaxLines(1),
+		s.FontSize(11),
+		s.FontWeight(s.Medium),
+		s.Padding(2, 8),
+		s.Radius(999),
+		s.Background(theme.SurfaceVariant),
+	)
+
+	activeMetricsStyle = s.Of(s.Width(220), s.NoShrink(true), s.Gap(6))
+	metricsTextRow     = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(6))
+	percentStyle       = s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+
+	telemetryStyle = s.Of(s.Width(96), s.NoShrink(true), s.Gap(3), s.Align(s.End))
+	summaryStyle   = s.Of(s.Width(130), s.NoShrink(true), s.Gap(3), s.Align(s.End))
 
 	sizeStyle      = s.Of(s.NoWrap(true), s.MaxLines(1), s.FontSize(12))
 	completedStyle = s.Of(sizeStyle, s.TextColor(s.Palette.Accent))
 	totalStyle     = s.Of(sizeStyle, s.TextColor(theme.Secondary))
 	speedStyle     = s.Of(sizeStyle, s.NoShrink(true), s.TextColor(theme.Tertiary))
-	etaStyle       = s.Of(sizeStyle, s.NoShrink(true), s.TextColor(theme.Secondary))
+	etaStyle       = s.Of(sizeStyle, s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 )
 
 func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
@@ -63,31 +76,40 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 
 	state := entry.Select(func(e *downloader.Entry) aria2.Status { return e.Status })
 	status := entry.Select(func(e *downloader.Entry) string { return e.Status.String() })
-	iconName := entry.Select(func(e *downloader.Entry) string { return actionIcon(e.Status) })
 	done := entry.Select(func(e *downloader.Entry) bool { return e.Status == aria2.StatusComplete })
+	showProgress := entry.Select(func(e *downloader.Entry) bool {
+		return e.Status == aria2.StatusActive || e.Status == aria2.StatusWaiting || e.Status == aria2.StatusPaused
+	})
 
-	completed := entry.Select(
-		func(e *downloader.Entry) string { return e.CompletedLength.String() },
-	)
+	completed := entry.Select(func(e *downloader.Entry) string { return e.CompletedLength.String() })
 	total := entry.Select(func(e *downloader.Entry) string { return e.TotalLength.String() })
 	progress := entry.Select(func(e *downloader.Entry) float64 {
 		return mathops.RatToFloat64(e.CompletedLength, e.TotalLength)
+	})
+	percentLabel := entry.Select(func(e *downloader.Entry) string {
+		pct := mathops.RatToFloat64(e.CompletedLength, e.TotalLength) * 100
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		return fmt.Sprintf("%.0f%%", pct)
 	})
 	speed := entry.Select(func(e *downloader.Entry) string {
 		if e.Status == aria2.StatusActive {
 			return e.DownloadSpeed.String()
 		}
-		return "0 B/s"
+		return "Paused"
 	})
 	eta := entry.Select(func(e *downloader.Entry) string {
-		if e.DownloadSpeed == 0 {
-			return "∞"
+		if e.Status != aria2.StatusActive || e.DownloadSpeed == 0 {
+			return "—"
 		}
 		left := e.TotalLength - e.CompletedLength
-		speed := e.DownloadSpeed.BytesPerSecond()
-		sec := mathops.RatToFloat64(left.Value(), int64(speed)) //nolint
-		eta := time.Duration(sec * float64(time.Second))
-		return formatDuration(eta)
+		bps := e.DownloadSpeed.BytesPerSecond()
+		sec := mathops.RatToFloat64(left.Value(), int64(bps)) //nolint
+		return formatDuration(time.Duration(sec * float64(time.Second)))
 	})
 
 	ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
@@ -127,23 +149,13 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 			return mgr.Remove(e.ID, false)
 		}))
 	}).Children(func() {
-		ui.Button("").
-			Disabled(done).
-			Style(actionButtonStyle).
-			OnClick(runAsync(entry.Peek(), "toggle", func(e downloader.Entry) error {
-				if e.Status == aria2.StatusActive {
-					return mgr.Pause(e.ID, false)
-				}
-				return mgr.Unpause(e.ID)
-			})).
-			Children(func() {
-				ui.Dynamic(func() {
-					ui.Icon(icons.SVG(iconName.Get()))
-				})
+		ui.Column().Style(metaColumnStyle).Children(func() {
+			ui.Row().Style(titleRowStyle).Children(func() {
+				ui.Text(name).Style(nameStyle)
+				ui.Text(status).Style(statusBadgeStyle, s.TextColor(func() s.Color {
+					return statusColor(state.Get())
+				}))
 			})
-
-		ui.Column().Style(heroColumnStyle).Children(func() {
-			ui.Text(name).Style(nameStyle)
 			ui.Show(showPath, func() {
 				ui.Text(outPath).Style(detailStyle)
 			}, func() {
@@ -151,22 +163,31 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 			})
 		})
 
-		ui.Text(status).Style(statusStyle, s.TextColor(func() s.Color {
-			return statusColor(state.Get())
-		}))
-
-		ui.Column().Style(progressColumnStyle).Children(func() {
-			ui.ProgressBar(progress)
-			ui.Row().Style(progressRowStyle).Children(func() {
-				ui.Text(completed).Style(completedStyle)
-				ui.Spacer()
-				ui.Text(total).Style(totalStyle)
+		ui.Show(showProgress, func() {
+			ui.Column().Style(activeMetricsStyle).Children(func() {
+				ui.Row().Style(metricsTextRow).Children(func() {
+					ui.Text(completed).Style(completedStyle)
+					ui.Text("/").Style(detailStyle)
+					ui.Text(total).Style(totalStyle)
+					ui.Spacer()
+					ui.Text(percentLabel).Style(percentStyle)
+				})
+				ui.ProgressBar(progress)
 			})
-		})
 
-		ui.Column().Style(timeColumnStyle).Children(func() {
-			ui.Text(speed).Style(speedStyle)
-			ui.Text(eta).Style(etaStyle)
+			ui.Column().Style(telemetryStyle).Children(func() {
+				ui.Text(speed).Style(speedStyle)
+				ui.Text(eta).Style(etaStyle)
+			})
+		}, func() {
+			ui.Column().Style(summaryStyle).Children(func() {
+				ui.Text(total).Style(totalStyle)
+				ui.Show(done, func() {
+					ui.Text("Saved").Style(detailStyle)
+				}, func() {
+					ui.Text(status).Style(detailStyle)
+				})
+			})
 		})
 	})
 }
@@ -181,20 +202,6 @@ func statusColor(status aria2.Status) s.Color {
 		return s.Palette.Danger
 	case aria2.StatusWaiting, aria2.StatusPaused:
 		return s.Palette.Warning
-	}
-	panic("unreachable")
-}
-
-func actionIcon(status aria2.Status) string {
-	switch status {
-	case aria2.StatusActive:
-		return "pause-fill"
-	case aria2.StatusComplete:
-		return "check_circle-fill"
-	case aria2.StatusError, aria2.StatusRemoved:
-		return "restart_alt-fill"
-	case aria2.StatusWaiting, aria2.StatusPaused:
-		return "resume-fill"
 	}
 	panic("unreachable")
 }
@@ -251,7 +258,6 @@ var compactUnits = []unitSpec{
 	{time.Second, "s"},
 }
 
-// FormatDuration formats a time.Duration into a compact string like "5d 3min 3s".
 func formatDuration(d time.Duration) string {
 	if d == 0 {
 		return "0s"
