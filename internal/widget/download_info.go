@@ -78,10 +78,13 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	status := entry.Select(func(e *downloader.Entry) string { return e.Status.String() })
 	done := entry.Select(func(e *downloader.Entry) bool { return e.Status == aria2.StatusComplete })
 	showProgress := entry.Select(func(e *downloader.Entry) bool {
-		return e.Status == aria2.StatusActive || e.Status == aria2.StatusWaiting || e.Status == aria2.StatusPaused
+		return e.Status == aria2.StatusActive || e.Status == aria2.StatusWaiting ||
+			e.Status == aria2.StatusPaused
 	})
 
-	completed := entry.Select(func(e *downloader.Entry) string { return e.CompletedLength.String() })
+	completed := entry.Select(
+		func(e *downloader.Entry) string { return e.CompletedLength.String() },
+	)
 	total := entry.Select(func(e *downloader.Entry) string { return e.TotalLength.String() })
 	progress := entry.Select(func(e *downloader.Entry) float64 {
 		return mathops.RatToFloat64(e.CompletedLength, e.TotalLength)
@@ -145,9 +148,11 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 					}
 				}
 			})
-		m.Item("Remove").Icon(icons.MenuIcon("delete-fill")).OnClick(runAsync(e, "remove", func(e downloader.Entry) error {
-			return mgr.Remove(e.ID, false)
-		}))
+		m.Item("Remove").
+			Icon(icons.MenuIcon("delete-fill")).
+			OnClick(runAsync(e, "remove", func(e downloader.Entry) error {
+				return mgr.Remove(e.ID, false)
+			}))
 	}).Children(func() {
 		ui.Column().Style(metaColumnStyle).Children(func() {
 			ui.Row().Style(titleRowStyle).Children(func() {
