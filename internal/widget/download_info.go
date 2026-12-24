@@ -189,37 +189,57 @@ func shortest(paths []string) string {
 	return best
 }
 
+func entryLabel(e downloader.Entry) string {
+	if e.DisplayName != "" {
+		return e.DisplayName
+	}
+	return e.GID.String()
+}
+
 func toggleDownload(mgr downloader.Manager, e downloader.Entry) {
 	c := ui.Current()
-	if e.Status == aria2.StatusActive {
-		err := mgr.Pause(e.ID, false)
-		if err != nil {
-			c.Toast(fmt.Sprintf("failed to pause %d", e.ID))
-			slog.Error("failed to pause download", "id", e.ID, "error", err)
+	label := entryLabel(e)
+
+	go func() {
+		if e.Status == aria2.StatusActive {
+			err := mgr.Pause(e.ID, false)
+			if err != nil {
+				slog.Error("failed to pause download", "id", e.ID, "gid", e.GID, "error", err)
+				c.After(0, func() {
+					c.Toast(fmt.Sprintf("Failed to pause %q: %v", label, err))
+				})
+				return
+			}
+			slog.Info("paused download", "id", e.ID, "gid", e.GID)
 			return
 		}
-		slog.Info("paused download", "gid", e.ID)
-		return
-	}
-
-	err := mgr.Unpause(e.ID)
-	if err != nil {
-		c.Toast(fmt.Sprintf("failed to unpause %d", e.ID))
-		slog.Error("failed to unpause download", "id", e.ID, "error", err)
-		return
-	}
-	slog.Info("unpaused download", "id", e.GID)
+		err := mgr.Unpause(e.ID)
+		if err != nil {
+			slog.Error("failed to unpause download", "id", e.ID, "gid", e.GID, "error", err)
+			c.After(0, func() {
+				c.Toast(fmt.Sprintf("Failed to resume %q: %v", label, err))
+			})
+			return
+		}
+		slog.Info("unpaused download", "id", e.ID, "gid", e.GID)
+	}()
 }
 
 func restartDownload(mgr downloader.Manager, e downloader.Entry) {
 	c := ui.Current()
-	err := mgr.Restart(e.ID)
-	if err != nil {
-		c.Toast(fmt.Sprintf("failed to restart %d", e.ID))
-		slog.Error("failed to restart download", "id", e.ID, "error", err)
-		return
-	}
-	slog.Info("restarted download", "id", e.ID)
+	label := entryLabel(e)
+
+	go func() {
+		err := mgr.Restart(e.ID)
+		if err != nil {
+			slog.Error("failed to restart download", "id", e.ID, "gid", e.GID, "error", err)
+			c.After(0, func() {
+				c.Toast(fmt.Sprintf("Failed to restart %q: %v", label, err))
+			})
+			return
+		}
+		slog.Info("restarted download", "id", e.ID, "gid", e.GID)
+	}()
 }
 
 type unitSpec struct {
