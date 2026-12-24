@@ -93,9 +93,23 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 	ui.Row().Style(rowStyle).ContextMenu(func(m *ui.Menu) {
 		e := entry.Peek()
 
-		m.Item("Restart").Icon(icons.MenuIcon("restart_alt-fill")).OnClick(func() {
-			restartDownload(mgr, e)
-		})
+		m.Item("Resume").
+			Icon(icons.MenuIcon("resume-fill")).
+			Disabled(e.Status != aria2.StatusPaused).
+			OnClick(runAsync(e, "resume", func(e downloader.Entry) error {
+				return mgr.Unpause(e.ID)
+			}))
+		m.Item("Pause").
+			Icon(icons.MenuIcon("pause-fill")).
+			Disabled(e.Status != aria2.StatusActive && e.Status != aria2.StatusWaiting).
+			OnClick(runAsync(e, "pause", func(e downloader.Entry) error {
+				return mgr.Pause(e.ID, false)
+			}))
+		m.Item("Restart").
+			Icon(icons.MenuIcon("restart_alt-fill")).
+			OnClick(runAsync(e, "restart", func(e downloader.Entry) error {
+				return mgr.Restart(e.ID)
+			}))
 		m.Item("Open " + directoryAlias(cases.Title(language.AmericanEnglish))).
 			Icon(icons.MenuIcon("folder-fill")).
 			OnClick(func() {
@@ -109,13 +123,19 @@ func DownloadRow(mgr downloader.Manager, entry *ui.Store[downloader.Entry]) {
 					}
 				}
 			})
+		m.Item("Remove").Icon(icons.MenuIcon("delete-fill")).OnClick(runAsync(e, "remove", func(e downloader.Entry) error {
+			return mgr.Remove(e.ID, false)
+		}))
 	}).Children(func() {
 		ui.Button("").
 			Disabled(done).
 			Style(actionButtonStyle).
-			OnClick(func() {
-				toggleDownload(mgr, entry.Peek())
-			}).
+			OnClick(runAsync(entry.Peek(), "toggle", func(e downloader.Entry) error {
+				if e.Status == aria2.StatusActive {
+					return mgr.Pause(e.ID, false)
+				}
+				return mgr.Unpause(e.ID)
+			})).
 			Children(func() {
 				ui.Dynamic(func() {
 					ui.Icon(icons.SVG(iconName.Get()))
@@ -196,50 +216,25 @@ func entryLabel(e downloader.Entry) string {
 	return e.GID.String()
 }
 
-func toggleDownload(mgr downloader.Manager, e downloader.Entry) {
-	c := ui.Current()
-	label := entryLabel(e)
-
-	go func() {
-		if e.Status == aria2.StatusActive {
-			err := mgr.Pause(e.ID, false)
+func runAsync(
+	e downloader.Entry,
+	toast string,
+	fn func(e downloader.Entry) error,
+) func() {
+	return func() {
+		label := entryLabel(e)
+		c := ui.Current()
+		go func() {
+			err := fn(e)
 			if err != nil {
-				slog.Error("failed to pause download", "id", e.ID, "gid", e.GID, "error", err)
+				slog.Error("Failed to "+toast, "id", e.ID, "gid", e.GID, "error", err)
 				c.After(0, func() {
-					c.Toast(fmt.Sprintf("Failed to pause %q: %v", label, err))
+					c.Toast(fmt.Sprintf("Failed to %s %q: %v", toast, label, err))
 				})
 				return
 			}
-			slog.Info("paused download", "id", e.ID, "gid", e.GID)
-			return
-		}
-		err := mgr.Unpause(e.ID)
-		if err != nil {
-			slog.Error("failed to unpause download", "id", e.ID, "gid", e.GID, "error", err)
-			c.After(0, func() {
-				c.Toast(fmt.Sprintf("Failed to resume %q: %v", label, err))
-			})
-			return
-		}
-		slog.Info("unpaused download", "id", e.ID, "gid", e.GID)
-	}()
-}
-
-func restartDownload(mgr downloader.Manager, e downloader.Entry) {
-	c := ui.Current()
-	label := entryLabel(e)
-
-	go func() {
-		err := mgr.Restart(e.ID)
-		if err != nil {
-			slog.Error("failed to restart download", "id", e.ID, "gid", e.GID, "error", err)
-			c.After(0, func() {
-				c.Toast(fmt.Sprintf("Failed to restart %q: %v", label, err))
-			})
-			return
-		}
-		slog.Info("restarted download", "id", e.ID, "gid", e.GID)
-	}()
+		}()
+	}
 }
 
 type unitSpec struct {

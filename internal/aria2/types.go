@@ -234,3 +234,11 @@ func (e *Error) Error() string {
 func (e *Error) Is(target error) bool {
 	return target == ErrNotFound && e.Code == codeNotFound
 }
+
+func IsUnknown(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	if !ok {
+		return false
+	}
+	return e.Code == -1
+}

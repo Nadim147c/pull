@@ -300,12 +300,13 @@ func (m *manager) Remove(id int64, force bool) error {
 		return err
 	}
 	err = m.session.Remove(gid, force)
-	if err != nil && !errors.Is(err, aria2.ErrNotFound) {
+	if err != nil &&
+		!errors.Is(err, aria2.ErrNotFound) &&
+		!aria2.IsUnknown(err) {
 		return err
 	}
 	m.remove(id)
-	m.persistStatus(id, aria2.StatusRemoved)
-	return nil
+	return m.store.Delete(m.ctx, id)
 }
 
 // Snapshot returns a copy of all tracked downloads in insertion order.
@@ -805,20 +806,6 @@ func (m *manager) persistState(id int64) {
 	err := m.store.UpdateState(m.persistContext(), id, stateFromEntry(entry))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		slog.Warn("failed to persist download state", "id", id, "gid", entry.GID, "error", err)
-	}
-}
-
-func (m *manager) persistStatus(id int64, status aria2.Status) {
-	if m.store == nil {
-		return
-	}
-
-	m.persistMu.Lock()
-	defer m.persistMu.Unlock()
-
-	err := m.store.UpdateStatus(m.persistContext(), id, status)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		slog.Warn("failed to persist download status", "id", id, "status", status, "error", err)
 	}
 }
 
