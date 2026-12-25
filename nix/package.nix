@@ -54,7 +54,6 @@ buildGoModule (finalAttrs: {
     )
   '';
 
-  doCheck = false;
   preCheck = ''
     export MYGO_NATIVE_A2W=${finalAttrs.passthru.liba2w}/lib/liba2w.so
   '';
