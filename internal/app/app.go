@@ -76,7 +76,7 @@ func (a *App) View() {
 
 	ui.Column().Style(pageStyle).Children(func() {
 		ui.Text("Pull Download Manager").Style(titleStyle)
-		a.addBarView()
+		a.inputBarView()
 		ui.Show(func() bool { return a.errorMsg.Get() != "" }, func() {
 			ui.Text(a.errorMsg).Style(errorStyle)
 		})
@@ -84,7 +84,7 @@ func (a *App) View() {
 	})
 }
 
-func (a *App) addBarView() {
+func (a *App) inputBarView() {
 	ui.Row().Style(inputRowStyle).Children(func() {
 		ui.TextInput(a.url).
 			OnSubmit(a.submitURL).
