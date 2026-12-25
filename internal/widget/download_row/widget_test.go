@@ -1,4 +1,4 @@
-package widget
+package download_row
 
 import (
 	"testing"

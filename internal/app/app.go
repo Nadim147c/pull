@@ -9,7 +9,7 @@ import (
 	"pull/internal/aria2"
 	"pull/internal/downloader"
 	"pull/internal/theme"
-	"pull/internal/widget"
+	"pull/internal/widget/download_row"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -108,7 +108,7 @@ func (a *App) downloadsView() {
 			ui.Text("No downloads yet.").Style(emptyStyle)
 		})
 		ui.ForStore(a.downloads, entryGID, func(item *ui.Store[downloader.Entry]) {
-			widget.DownloadRow(a.service, item)
+			download_row.DownloadRow(a.service, item)
 		})
 	})
 }
