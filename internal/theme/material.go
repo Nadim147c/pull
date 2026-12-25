@@ -43,7 +43,7 @@ func Role(pick func(*material.Colors) mc.ARGB) func() s.Color {
 		if m == nil {
 			return s.Palette.Text
 		}
-		return rgb(pick(m))
+		return rgba(pick(m))
 	}
 }
 
@@ -139,6 +139,12 @@ func generate(seed color.Color, dark bool) *material.Colors {
 }
 
 func rgb(c mc.ARGB) s.Color { return s.RGB(c.Red(), c.Green(), c.Blue()) }
+
+func rgba(
+	c mc.ARGB,
+) s.Color {
+	return s.RGBA(c.Red(), c.Green(), c.Blue(), float32(c.Alpha())/0xff)
+}
 
 func uiTheme(base *ui.Theme, m *material.Colors) *ui.Theme {
 	t := *base

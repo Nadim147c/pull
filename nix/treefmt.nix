@@ -54,6 +54,7 @@
           golangci-lint.enable = true;
           golines.enable = true;
           gofumpt.enable = true;
+          keep-sorted.enable = true;
           deadnix.enable = true;
           dos2unix.enable = true;
           nixfmt.enable = true;

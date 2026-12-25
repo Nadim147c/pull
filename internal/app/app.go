@@ -8,19 +8,29 @@ import (
 
 	"pull/internal/aria2"
 	"pull/internal/downloader"
+	"pull/internal/icons"
 	"pull/internal/theme"
+	"pull/internal/widget"
 	"pull/internal/widget/download_row"
+	"pull/internal/widget/settings_page"
 
+	"github.com/Nadim147c/material/v3"
+	"github.com/Nadim147c/material/v3/color"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
 
 // App coordinates UI state and user actions with the download service.
 type App struct {
+	win       *mygo.Window
 	service   downloader.Manager
 	url       *ui.Signal[string]
 	errorMsg  *ui.Signal[string]
 	downloads *ui.Store[[]downloader.Entry]
+
+	settingsPageToggle *ui.Signal[bool]
+	settingsPage       widget.StatefulWidget
 
 	mu     sync.Mutex
 	post   func(func())
@@ -31,9 +41,14 @@ type App struct {
 // New creates an App bound to service.
 func New(service downloader.Manager) *App {
 	a := &App{
-		service:   service,
-		url:       ui.NewSignal(""),
-		errorMsg:  ui.NewSignal(""),
+		win:      nil,
+		service:  service,
+		url:      ui.NewSignal(""),
+		errorMsg: ui.NewSignal(""),
+
+		settingsPageToggle: ui.NewSignal(false),
+		settingsPage:       nil,
+
 		downloads: ui.NewStore(service.Snapshot()),
 		mu:        sync.Mutex{},
 		post:      nil,
@@ -50,6 +65,7 @@ func (a *App) BindWindow(win *mygo.Window) {
 		return
 	}
 	a.mu.Lock()
+	a.win = win
 	if !a.closed {
 		a.post = win.Update
 	}
@@ -75,12 +91,50 @@ func (a *App) View() {
 	a.setPostIfUnset(c.Post)
 
 	ui.Column().Style(pageStyle).Children(func() {
-		ui.Text("Pull Download Manager").Style(titleStyle)
+		a.headerView()
 		a.inputBarView()
 		ui.Show(func() bool { return a.errorMsg.Get() != "" }, func() {
 			ui.Text(a.errorMsg).Style(errorStyle)
 		})
 		a.downloadsView()
+		a.settingsModal()
+	})
+}
+
+func (a *App) headerView() {
+	ui.Row().Children(func() {
+		ui.Text("Pull Download Manager").Style(titleStyle)
+		ui.Spacer()
+		ui.Dynamic(func() {
+			ui.Button("").Style(rawButton).Children(func() {
+				ui.Icon(icons.SVG("settings-fill"))
+			}).OnClick(func() {
+				a.settingsPageToggle.Set(true)
+			})
+		})
+	})
+}
+
+func (a *App) settingsModal() {
+	ui.Show(a.settingsPageToggle, func() {
+		ui.Overlay(func() {
+			ui.Box().Style(modalStyle).Draw(func(p *ui.Painter, r ui.Rect) {
+				frost.Draw(p, r, shader.Options{ //nolint
+					BackdropBlur: 12,
+					Uniforms: map[string]any{
+						"Tint": theme.Role(func(c *material.Colors) color.ARGB {
+							return (0xbb << 24) | (c.Background & 0xffffff)
+						})(),
+					},
+					Radius: 16,
+				})
+			}).Modal().Children(func() {
+				if a.settingsPage == nil {
+					a.settingsPage = settings_page.NewSettingsPage(a.win, a.settingsPageToggle)
+				}
+				a.settingsPage.View()
+			})
+		})
 	})
 }
 

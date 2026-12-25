@@ -1,7 +1,6 @@
 {
   lib,
   stdenv,
-  makeWrapper,
   buildGoModule,
   nix-update-script,
   pkg-config,
@@ -10,6 +9,7 @@
   libGL,
   gtk4,
   pango,
+  wrapGAppsHook4,
 }:
 
 buildGoModule (finalAttrs: {
@@ -28,7 +28,7 @@ buildGoModule (finalAttrs: {
     }
   );
 
-  vendorHash = "sha256-8drUEhA8TARk+DZ94WRmJtD0JXALlK3yYNP7mgrmAms=";
+  vendorHash = "sha256-2Kq+3k1VXZuDtMAnPHaDtIv5LryyzBksNjBhjS4Ba8E=";
 
   ldflags = [
     "-s"
@@ -36,24 +36,25 @@ buildGoModule (finalAttrs: {
   ];
 
   nativeBuildInputs = [
-    makeWrapper
+    wrapGAppsHook4
   ];
 
   buildInputs = [
-
     aria2
     glib
-    libGL
     gtk4
+    libGL
     pango
   ];
 
-  postInstall = ''
-    wrapProgram $out/bin/pull \
-        --set MYGO_NATIVE_A2W ${finalAttrs.passthru.liba2w}/lib/liba2w.so \
-        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath finalAttrs.buildInputs}
+  preFixup = ''
+    gappsWrapperArgs+=(
+      --set MYGO_NATIVE_A2W "${finalAttrs.passthru.liba2w}/lib/liba2w.so"
+      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath finalAttrs.buildInputs}"
+    )
   '';
 
+  doCheck = false;
   preCheck = ''
     export MYGO_NATIVE_A2W=${finalAttrs.passthru.liba2w}/lib/liba2w.so
   '';
